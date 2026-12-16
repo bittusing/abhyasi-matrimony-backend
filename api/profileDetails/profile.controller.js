@@ -1,188 +1,77 @@
-let userSchema = require("../../schemas/user.schema");
-let validationFunc = require("../../helper_functions/validateBody");
-let s3uploadHelper = require("../../helper_functions/s3Helper");
-const { ObjectId } = require('mongodb');
+const mongoose = require("mongoose");
+const userSchema = require("../../schemas/user.schema");
+const { s3Upload, s3Delete } = require("../../helper_functions/s3Helper");
+const { preparePhoto, getPhoto } = require("../../helper_functions/photos");
+
+const MAX_PHOTOS = 20;
+const fail = (res, error, status = 400) => {
+  console.error("Profile photos:", error.message);
+  return res.status(status).send({ code: `CH${status}`, status: "failed", err: error.message });
+};
 
 module.exports = {
+  /** "About you" during registration. Photos are added with uploadProfilePic. */
   updateProfileDetails: async (req, res) => {
-    let body = req.body;
     try {
-      let currentProfile = await userSchema.findOne(
-        { _id: req.userId });
-      if (!currentProfile) {
-        return res.status(400).send({
-          code: "CH400",
-          status: "failed",
-          err: 'Profile not found for this ID',
-        });
+      const description = typeof req.body.description === "string" ? req.body.description.slice(0, 4000) : undefined;
+      if (description) {
+        const { matchedCount } = await userSchema.updateOne({ _id: req.userId }, { description });
+        if (!matchedCount) throw new Error("Profile not found for this ID");
       }
-      if (body?.description)
-        currentProfile.description = body?.description;
-      if (currentProfile?.profilePic?.length == 0) {
-        currentProfile.profilePic = [{
-          s3Link: body?.s3Link,
-          id: body?.id,
-          primary: body?.primary
-        }]
-      }
-      else {
-        let flag=true;
-        if(body.primary==true){
-          for (let i = 0; i < currentProfile?.profilePic?.length; i++) {
-            if (currentProfile?.profilePic[i]?.primary == true) {
-              currentProfile.profilePic[i].s3Link = body?.s3Link;
-              currentProfile.profilePic[i].id = body?.id;
-            }
-          }
-        }
-        else{
-          currentProfile?.profilePic?.push({
-            s3Link: body?.s3Link,
-            id: body?.id,
-            primary: body?.primary
-          })
-        }
-
-      }
-      //console.log(currentProfile)
-      let updatedUser = await userSchema.findOneAndUpdate(
-        { _id: req.userId },
-        currentProfile
-      );
-
-      return res.send({
-        code: "CH200",
-        status: "success",
-        message: "Profile details updated successfully!",
-      });
-    } catch (err) {
-      console.log({ err })
-      return res.status(400).send({
-        code: "CH400",
-        status: "failed",
-        err,
-      });
+      return res.send({ code: "CH200", status: "success", message: "Profile details updated successfully!" });
+    } catch (error) {
+      return fail(res, error);
     }
   },
+
   uploadProfilePic: async (req, res) => {
     try {
-      let s3Link = await s3uploadHelper.s3Upload(
-        req.file,
-        process.env.DP_BUCKET_NAME
-      );
-      let id = new Date().getTime(),profilePics=[];
-      let curr_profile=await userSchema.findById(req.userId).select("profilePic");
-      if(req.body.primary=="true" || req.body.primary==true){
-        profilePics=curr_profile?.profilePic?.filter(e=>!e.primary);
-      }
-      else{
-        profilePics=curr_profile?.profilePic;
-      }
-      profilePics.push({ s3Link, id, primary: req.body.primary });
-      await userSchema.updateOne({ _id: req.userId }, { "profilePic":profilePics} );
-      return res.send({ fileName: s3Link, id });
-    }
-    catch (e) {
-      console.log(e)
-      return res.status(400).send({
-        code: "CH400",
-        status: "failed",
-        err: e?.message,
-      });
+      const user = await userSchema.findById(req.userId).select("profilePic").lean();
+      if (!user) throw new Error("Profile not found for this ID");
+      const photos = user.profilePic || [];
+      // The first photo is always the main one. A new main photo replaces the old one.
+      const primary = String(req.body.primary) === "true" || !photos.some((photo) => photo.primary);
+      const replaced = primary ? photos.filter((photo) => photo.primary) : [];
+      if (photos.length - replaced.length >= MAX_PHOTOS) throw new Error(`You can add up to ${MAX_PHOTOS} photos. Delete one first.`);
+
+      const fileName = await s3Upload(await preparePhoto(req.file), process.env.DP_BUCKET_NAME);
+      const id = String(Date.now());
+      if (replaced.length) await userSchema.updateOne({ _id: req.userId }, { $pull: { profilePic: { primary: true } } });
+      await userSchema.updateOne({ _id: req.userId }, { $push: { profilePic: { s3Link: fileName, id, primary } } });
+      for (const { s3Link } of replaced) s3Delete(s3Link, process.env.DP_BUCKET_NAME).catch((error) => console.error("Could not delete the old photo:", error.message));
+      return res.send({ code: "CH200", status: "success", fileName, id });
+    } catch (error) {
+      return fail(res, error);
     }
   },
+
+  /** `?w=480` gives a smaller, faster version. */
   downloadProfilePic: async (req, res) => {
     try {
-      if (!req.params.userId) {
-        return res.status(400).send({
-          code: "CH400",
-          status: "failed",
-          err: "Please provide ID of the user.",
-        });
-      }
-      if (!req.params.fileId) {
-        return res.status(400).send({
-          code: "CH400",
-          status: "failed",
-          err: "Please provide file ID.",
-        });
-      }
-      if(!ObjectId.isValid(req.params.userId)){
-        return res.status(400).send({
-          code: "CH400",
-          status: "failed",
-          err: "Please provide correct user ID.",
-        });
-      }
-      console.log(typeof req.params.fileId)
-      let userProfile = await userSchema.findOne({ _id: req.params.userId }).select({ _id: 0, profilePic: 1 });
-      if (!userProfile) {
-        return res.status(400).send({
-          code: "CH400",
-          status: "failed",
-          err: "No user found for this ID.",
-        });
-      }
-      userProfile = userProfile.toObject();
-      let profileCollection = userProfile.profilePic;
-      let fileName, flag = false;
-      for (let i = 0; i < profileCollection.length; i++) {
-        if (profileCollection[i].id == req.params.fileId) {
-          fileName = profileCollection[i].s3Link;
-          flag = true;
-          break;
-        }
-      }
-      if (!flag) {
-        return res.status(400).send({
-          code: "CH400",
-          status: "failed",
-          err: "No file found for the provided ID. Please contact admin.",
-        });
-      }
-      //console.log("fileName", fileName);
-
-      let data = await s3uploadHelper.s3Download(
-        fileName,
-        process.env.DP_BUCKET_NAME
-      );
-      console.log(data)
-      res.setHeader("Content-Type", data.ContentType);
-      res.setHeader(
-        "Content-Disposition",
-        `attachment; filename="abhyasiMatrimony_profilepic_${fileName}"`
-      );
-      return res.send(data.Body);
-    }
-    catch (err) {
-      console.log(err)
-      return res.status(400).send({
-        code: "CH400",
-        status: "failed",
-        err: "File not found in our storage. Please check the key.",
-      });
+      const { userId, fileId } = req.params;
+      const user = mongoose.isValidObjectId(userId) && (await userSchema.findById(userId).select("-_id profilePic").lean());
+      const photo = user && user.profilePic?.find(({ id }) => id === fileId);
+      if (!photo) return fail(res, new Error("No photo found for this ID."), 404);
+      const { body, type } = await getPhoto(photo.s3Link, process.env.DP_BUCKET_NAME, req.query.w);
+      // A new photo always gets a new address, so browsers may keep this one.
+      res.set({ "Content-Type": type, "Cache-Control": "private, max-age=2592000, immutable", "Content-Disposition": "inline" });
+      return res.send(body);
+    } catch (error) {
+      return fail(res, error, 404);
     }
   },
+
   deleteProfilePic: async (req, res) => {
     try {
-      let body = req.params;
-      let keys = ["id"];
-      if (!validationFunc.validateBody(keys, body)) {
-        throw new Error("Invalid body. Please try again.");
-      }
-      let userData = await userSchema.updateOne({ _id: req.userId }, { $pull: { profilePic: { id: req.params.id } } });
-      return res.send({
-        code: "CH200",
-        status: "success",
-        message: "Profile pictures updated successfully!",
-      })
-    } catch (e) {
-      console.log(e)
-      return res.status(400).send({
-        code: "CH400",
-        status: "failed",
-        err: e?.message ? e?.message : e
-      });
+      const user = await userSchema.findOneAndUpdate({ _id: req.userId }, { $pull: { profilePic: { id: req.params.id } } }).select("profilePic").lean();
+      const removed = user?.profilePic?.find(({ id }) => id === req.params.id);
+      if (!removed) throw new Error("This photo was already deleted.");
+      // Another photo takes over when the main one is deleted.
+      if (removed.primary) await userSchema.updateOne({ _id: req.userId, "profilePic.0": { $exists: true } }, { $set: { "profilePic.0.primary": true } });
+      s3Delete(removed.s3Link, process.env.DP_BUCKET_NAME).catch((error) => console.error("Could not delete the photo file:", error.message));
+      return res.send({ code: "CH200", status: "success", message: "Profile pictures updated successfully!" });
+    } catch (error) {
+      return fail(res, error);
     }
-  }
+  },
 };

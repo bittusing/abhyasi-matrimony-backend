@@ -1,20 +1,21 @@
-const sgMail = require('@sendgrid/mail');
-const sendEmail = async (to, text) => {
-  sgMail.setApiKey(process.env.SEND_GRID_API_KEY)
-  const msg = {
-    to, // Change to your recipient
-    from: process.env.SEND_GRID_VERIFIED_SENDER, // Change to your verified sender
-    subject: 'Welcome to Abhyasi Matrimony!!',
-    text,
-    // html: '<strong>and easy to do anywhere, even with Node.js</strong>',
+const sgMail = require("@sendgrid/mail");
+
+/** Sends a plain text e-mail through SendGrid. Throws when it could not be sent. */
+const sendEmail = async (to, text, subject = "Welcome to Abhyasi Matrimony!") => {
+  // Local development: print the message instead of sending a real e-mail.
+  if (process.env.SMS_MODE === "console") {
+    process.stdout.write(`[local-email] ${to}: ${subject}: ${text}\n`);
+    return { status: "success", data: "console" };
   }
+  if (!process.env.SEND_GRID_API_KEY) throw new Error("E-mail is not set up on this server.");
+  sgMail.setApiKey(process.env.SEND_GRID_API_KEY);
   try {
-    let emailShoot = await sgMail.send(msg);
-    return { status: 'success', data: emailShoot }
+    const data = await sgMail.send({ to, from: process.env.SEND_GRID_VERIFIED_SENDER, subject, text });
+    return { status: "success", data };
+  } catch (err) {
+    console.error("E-mail error:", err?.response?.body?.errors?.[0]?.message || err.message);
+    throw new Error("The e-mail could not be sent.");
   }
-  catch (err) {
-    console.log(err)
-    throw new Error({ status: 'error', data: err });
-  }
-}
+};
+
 module.exports = { sendEmail };

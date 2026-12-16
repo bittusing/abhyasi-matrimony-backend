@@ -1,43 +1,24 @@
 let preferenceSchema = require("../../schemas/partnerPreference.schema");
-let validationFunc = require("../../helper_functions/validateBody");
+const { toCodes } = require("../../helper_functions/lookups");
 
 module.exports = {
   updatePreferenceDetails: async (req, res) => {
     let body = req.body;
-    console.log("this is the body",JSON.stringify(body))
     try {
-      let updatedUser = await preferenceSchema.findOneAndUpdate(
-        { clientID: req.userId },
-        {
-          age:body.age,
-          height:body.height,
-          income:body.income,
-          country:body.country,
-          residentialStatus:body.residentialStatus,
-          occupation:body.occupation,
-          maritalStatus:body.maritalStatus,
-          religion:body.religion,
-          cast:body.cast,
-          education:body.education,
-          horoscope:body.horoscope,
-          motherTongue:body.motherTongue,
-          manglik:body.manglik,
-          education:body.education,
-          clientID: req.userId
-        },
-        { upsert: true }
-      );
+      const { age, height, income, country, residentialStatus, occupation, maritalStatus, religion, cast, education, horoscope, motherTongue, manglik } = body;
+      const preference = await toCodes({ age, height, income, country, residentialStatus, occupation, maritalStatus, religion, cast, education, horoscope, motherTongue, manglik });
+      await preferenceSchema.findOneAndUpdate({ clientID: req.userId }, preference, { upsert: true });
       return res.send({
         code: "CH200",
         status: "success",
         message: "Partner preferences updated successfully!",
       });
     } catch (err) {
-      console.log({err})
+      console.error("Partner preference:", err.message);
       return res.status(400).send({
         code: "CH400",
         status: "failed",
-        err,
+        err: "Your preference could not be saved. Please try again.",
       });
     }
   },
@@ -51,7 +32,7 @@ module.exports = {
         data:pd
       }) 
     } catch(e) {
-      console.log(e);
+      console.error(e);
       return res.status(400).send({
         code: "CH400",
         status: "failed",

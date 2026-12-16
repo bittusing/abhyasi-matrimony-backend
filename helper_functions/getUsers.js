@@ -1,143 +1,96 @@
 const userSchema = require("../schemas/user.schema");
 const personalDetailsSchema = require("../schemas/personalDetails.schema");
-const _ = require("lodash");
 const interestSchema = require("../schemas/interest.schema");
 const notificationSchema = require("../schemas/notification.schema");
-module.exports = {
-    getListView: async (ids, currentUserId, flag, ignoreBlock, ignoreDeclinedProfiles, ignoreShuffling) => {
-        try {
-            if (flag != "ignoreInterestData") {
-                let interestData = await interestSchema.find({ "requester_id": currentUserId }).lean().select({ "receiver_id": 1 });
-                const filteredIds = [];
-                for (let i = 0; i < ids.length; i++) {
-                    let shouldKeep = true;
-                    for (let j = 0; j < interestData.length; j++) {
-                        if (interestData[j]?.receiver_id.toString() === ids[i].toString()) {
-                            shouldKeep = false;
-                            break;
-                        }
-                    }
-                    if (shouldKeep) {
-                        filteredIds.push(ids[i].toString());
-                    }
-                }
-                ids = [...filteredIds];
-            }
-            if (!ignoreDeclinedProfiles) {
-                let interestData = await interestSchema.find({ "receiver_id": currentUserId }).lean().select({ "requester_id": 1, "status": 1 });
-                // ids = ids.filter(id => !interestData.some(data => data.requester_id.toString() === id && data.status === "reject"));
-                const filteredIds = [];
-                for (let i = 0; i < ids.length; i++) {
-                    let shouldKeep = true;
-                    for (let j = 0; j < interestData.length; j++) {
-                        if (interestData[j]?.requester_id.toString() === ids[i] && interestData[j].status === "reject") {
-                            shouldKeep = false;
-                            break;
-                        }
-                    }
-                    if (shouldKeep) {
-                        filteredIds.push(ids[i]);
-                    }
-                }
-                ids = [...filteredIds];
+const membershipService = require("../services/membership/membershipService");
+const { addLabels, displayName } = require("./profileLabels");
+const _ = require("lodash");
 
-            }
-            console.log({currentUserId})
-            let currentUserData = await userSchema.findById(currentUserId).select({ blockList: 1, ignoreList: 1, memberShipExpiryDate: 1, shortlistedProfiles: 1 });
-            let block_query = { clientID: { $nin: currentUserData?.blockList } }
-            let personalData = await personalDetailsSchema.find({
-                // "isDeleted":false,
-                $and: [
-                    { clientID: { $in: ids } },
-                    ignoreBlock ? {} : block_query
-                ]
-            }).lean().select({ "clientID": 1, "dob": 1, "cast": 1, "height": 1, "city": 1, "_id": 0, "state": 1, "country": 1, "income": 1, "gender": 1 });
-            let filteredPersonalData = [];
-            const clientIDs = personalData.map(item => item.clientID);
+const CARD_DETAILS = "-_id clientID dob cast height city state country income gender occupation education.qualification maritalStatus managedBy";
+const CARD_ACCOUNT = "name heartsId profilePic.id profilePic.s3Link profilePic.primary isVerified kycStatus memberShipExpiryDate planBenefits.flags.goldBadge lastActiveAt createdAt";
 
-            // Fetch user data for all client IDs in a single query
-            const userDataList = await userSchema.find({ "_id": { $in: clientIDs } })
-                .select({ heartsId: 1, profilePic: 1, blockList: 1, isVerified: 1 });
+const setOf = (ids) => new Set((ids || []).map(String));
 
-            // Create a map for quicker lookup of user data by clientID
-            const userDataMap = {};
-            userDataList.forEach(userData => {
-                userDataMap[userData._id.toString()] = userData;
-            });
-
-            // Now, you can process personalData
-            filteredPersonalData = personalData
-                .filter(item => {
-                    const userData = userDataMap[item.clientID];
-
-                    if (userData?.blockList.indexOf(currentUserId) >= 0 || !userData?.isVerified) {
-                        return false;
-                    }
-
-                    item.heartsId = userData.heartsId;
-                    item.profilePic = userData.profilePic;
-                    item.isMembershipActive = new Date().getTime() < new Date(currentUserData?.memberShipExpiryDate).getTime();
-
-                    if (currentUserData?.shortlistedProfiles?.indexOf(item.clientID) > -1) {
-                        item.isShortlisted = true;
-                    } else {
-                        item.isShortlisted = false;
-                    }
-
-                    return true;
-                });
-            // for (let i = 0; i < personalData.length; i++) {//this can be optimised
-            //     let userData = await userSchema.findOne({ "_id": personalData[i].clientID }).select({ heartsId: 1, profilePic: 1, blockList: 1, isVerified: 1 });
-            //     if (userData?.blockList.indexOf(currentUserId) >= 0 || !userData?.isVerified) {
-            //         // personalData.splice(i, 1);
-            //         continue;
-            //     }
-            //     // //console.log("=========",personalData[i].clientID)
-            //     if (userData) {
-            //         // personalData[i] = personalData[i].toObject();
-            //         personalData[i].heartsId = userData.heartsId;
-            //         personalData[i].profilePic = userData.profilePic;
-            //         personalData[i].isMembershipActive = new Date().getTime() < new Date(currentUserData?.memberShipExpiryDate).getTime();
-            //         if (currentUserData?.shortlistedProfiles?.indexOf(personalData[i].clientID) > -1) {
-            //             personalData[i].isShortlisted = true;
-            //         }
-            //         else {
-            //             personalData[i].isShortlisted = false;
-            //         }
-            //         filteredPersonalData.push(personalData[i]);
-            //         // "isMembershipActive": new Date().getTime() < new Date(requesterUserData?.memberShipExpiryDate).getTime()
-            //         // personalData[i].isVerified = userData.isVerified;
-            //     } else {
-            //         //console.log(`No userData found for clientID ${personalData[i].clientID}`);
-            //     }
-            // }
-            if (!ignoreShuffling) {
-                finalPersonalData = _.shuffle(filteredPersonalData);
-            }
-            else {
-                finalPersonalData = filteredPersonalData;
-            }
-            let matchingElems = finalPersonalData.filter(item => currentUserData?.ignoreList?.includes(item.clientID));
-            let unMatchingElems = finalPersonalData.filter(item => !currentUserData?.ignoreList?.includes(item.clientID));
-            finalPersonalData = unMatchingElems.concat(matchingElems);
-            return finalPersonalData;
-        } catch (error) {
-            console.error("Error in getListView:", error);
-            throw error; // Rethrow the error to be handled by the caller
-        }
-    },
-    getNotificationCount: async (filteredProfiles, currId, type) => {
-        let notificationData = await notificationSchema.findOne({ "clientID": currId, type });
-        let count = filteredProfiles.length;
-        for (let j = 0; j < filteredProfiles?.length; j++) {
-            for (let i = 0; i < notificationData?.ids?.length; i++) {
-                if (notificationData?.ids[i] == filteredProfiles[j]?.clientID) {
-                    count--;
-                }
-            }
-        }
-        return count;
-    }
-
+/** What the signed-in member has done so far. Decides who they see and how each card looks. */
+async function getViewer(userId) {
+  const [user, sent, declined] = await Promise.all([
+    userSchema.findById(userId).select("blockList ignoreList shortlistedProfiles memberShipExpiryDate").lean(),
+    interestSchema.find({ requester_id: userId }).select("-_id receiver_id status").lean(),
+    interestSchema.find({ receiver_id: userId, status: "reject" }).select("-_id requester_id").lean(),
+  ]);
+  return {
+    id: String(userId),
+    blocked: setOf(user?.blockList),
+    ignored: setOf(user?.ignoreList),
+    shortlisted: setOf(user?.shortlistedProfiles),
+    sentInterests: new Map(sent.map(({ receiver_id, status }) => [String(receiver_id), status])),
+    declined: setOf(declined.map(({ requester_id }) => requester_id)),
+    isMembershipActive: membershipService.isActive(user),
+  };
 }
 
+/** Loads the cards for these ids, in the same order. Leaves out members who are not verified or who blocked the viewer. */
+async function getCards(ids, viewer) {
+  if (!ids.length) return [];
+  const [details, accounts] = await Promise.all([
+    personalDetailsSchema.find({ clientID: { $in: ids } }).select(CARD_DETAILS).lean(),
+    userSchema.find({ _id: { $in: ids }, isVerified: true, blockList: { $ne: viewer.id } }).select(CARD_ACCOUNT).lean(),
+  ]);
+  const detailsOf = new Map(details.map((item) => [String(item.clientID), item]));
+  const accountOf = new Map(accounts.map((item) => [String(item._id), item]));
+
+  const cards = [];
+  for (const id of new Set(ids.map(String))) {
+    const item = detailsOf.get(id);
+    const account = accountOf.get(id);
+    if (!item || !account) continue;
+    cards.push({
+      ...item,
+      heartsId: account.heartsId,
+      displayName: displayName(account.name),
+      profilePic: account.profilePic || [],
+      lastActiveAt: account.lastActiveAt,
+      joinedAt: account.createdAt,
+      isPaid: membershipService.isActive(account),
+      isVerified: account.kycStatus === "verified",
+      goldBadge: membershipService.hasBenefit(account, "goldBadge"),
+      sentInterest: viewer.sentInterests.get(id) || null,
+      isIgnored: viewer.ignored.has(id),
+      isShortlisted: viewer.shortlisted.has(id),
+      isMembershipActive: viewer.isMembershipActive, // the viewer's plan
+    });
+  }
+  return addLabels(cards);
+}
+
+module.exports = {
+  getViewer,
+  getCards,
+
+  /**
+   * The cards for one list of ids.
+   * @param flag "ignoreInterestData" also keeps members to whom an interest was sent
+   * @param ignoreBlock keeps members the viewer has blocked
+   * @param ignoreDeclinedProfiles keeps members whose interest the viewer declined
+   * @param ignoreShuffling keeps the order of `ids`
+   */
+  getListView: async (ids, currentUserId, flag, ignoreBlock, ignoreDeclinedProfiles, ignoreShuffling) => {
+    const viewer = await getViewer(currentUserId);
+    const wanted = (ids || []).map(String).filter(
+      (id) =>
+        (flag === "ignoreInterestData" || !viewer.sentInterests.has(id)) &&
+        (ignoreDeclinedProfiles || !viewer.declined.has(id)) &&
+        (ignoreBlock || !viewer.blocked.has(id))
+    );
+    const cards = await getCards(wanted, viewer);
+    const ordered = ignoreShuffling ? cards : _.shuffle(cards);
+    const [ignored, others] = _.partition(ordered, "isIgnored");
+    return others.concat(ignored);
+  },
+
+  /** How many of these profiles the member has not seen in this list yet */
+  getNotificationCount: async (filteredProfiles, currId, type) => {
+    const seen = setOf((await notificationSchema.findOne({ clientID: currId, type }).select("ids").lean())?.ids);
+    return filteredProfiles.filter(({ clientID }) => !seen.has(String(clientID))).length;
+  },
+};

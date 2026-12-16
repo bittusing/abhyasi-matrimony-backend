@@ -35,5 +35,8 @@ const userSchema = new mongoose.Schema({
   }
 });
 
+// Fields that queries search by
+userSchema.index({ clientID: 1 });
+userSchema.index({ srcmIdFilename: 1 });
 const User = mongoose.model("srcmDetails", userSchema);
 module.exports = User;

@@ -5,6 +5,7 @@ const interestSchema = new mongoose.Schema({
     type: Date,
     default: Date.now,
   },
+  respondedAt: Date, // when it was accepted or declined
   requester_id: {
     type: mongoose.Schema.ObjectId,
     required: true,
@@ -19,6 +20,9 @@ const interestSchema = new mongoose.Schema({
     required: true,
   }
 });
+
+interestSchema.index({ requester_id: 1, receiver_id: 1 });
+interestSchema.index({ receiver_id: 1, status: 1 });
 
 const Interest = mongoose.model("interests_summary", interestSchema);
 module.exports = Interest;

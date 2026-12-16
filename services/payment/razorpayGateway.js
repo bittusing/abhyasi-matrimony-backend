@@ -49,12 +49,10 @@ class RazorpayGateway extends PaymentGatewayInterface {
         notes: mergedNotes
       };
 
-      console.log('Creating Razorpay order:', razorpayOrderData);
 
       // Create order using Razorpay SDK
       const razorpayOrder = await this.razorpay.orders.create(razorpayOrderData);
 
-      console.log('Razorpay order created:', razorpayOrder.id);
 
       // For web integration, we need to return key_id for frontend
       // For mobile app, we return order details
@@ -88,7 +86,6 @@ class RazorpayGateway extends PaymentGatewayInterface {
    */
   async verifyPayment(orderId) {
     try {
-      console.log('Verifying Razorpay payment for order:', orderId);
 
       // Fetch order details from Razorpay
       const order = await this.razorpay.orders.fetch(orderId);

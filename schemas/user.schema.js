@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { countFields, flagFields } = require('../services/membership/planFeatures');
 
 const userSchema = new mongoose.Schema({
   name: {
@@ -64,6 +65,7 @@ const userSchema = new mongoose.Schema({
     type: Date,
     default: Date.now,
   },
+  lastActiveAt: Date,
   profilePic: [{
     s3Link: { type: String },
     id: { type: String },
@@ -94,7 +96,9 @@ const userSchema = new mongoose.Schema({
     type: Date,
     default:null
   },
-  heartCoins: {type:Number,default:0},
+  // Uses left of each counted feature, and a copy of what the bought plan included.
+  balances: countFields(),
+  planBenefits: { counts: countFields(), flags: flagFields() },
   planName: {
     type: String,
     default:""
@@ -110,5 +114,13 @@ userSchema.path('shortlistedProfiles').default([]);
 userSchema.path('ignoreList').default([]);
 userSchema.path('blockList').default([]);
 
+// Fields that queries search by
+userSchema.index({ phoneNumber: 1 });
+userSchema.index({ heartsId: 1 });
+userSchema.index({ createdAt: -1 });
+userSchema.index({ isVerified: 1, createdAt: -1 });
+userSchema.index({ blockList: 1 });
+userSchema.index({ fcmToken: 1 }, { sparse: true });
+userSchema.index({ memberShipExpiryDate: 1 });
 const User = mongoose.model('User', userSchema);
 module.exports = User;

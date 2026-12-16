@@ -6,8 +6,11 @@ const reviewSchema = new mongoose.Schema({
         type: mongoose.Schema.ObjectId,
         required: true,
     },
-    comments: String
+    comments: String,
+    createdAt: { type: Date, default: Date.now }
 });
 
+// Fields that queries search by
+reviewSchema.index({ clientID: 1 });
 const Review = mongoose.model("Review", reviewSchema);
 module.exports = Review;

@@ -1,100 +1,52 @@
-let srcmDetailsSchema = require("../../schemas/srcmDetails.schema");
-let validationFunc = require("../../helper_functions/validateBody");
-let s3uploadHelper = require("../../helper_functions/s3Helper");
+const srcmDetailsSchema = require("../../schemas/srcmDetails.schema");
+const { s3Upload, s3Download } = require("../../helper_functions/s3Helper");
+const { signedSrcmPath, isSignedLink } = require("../../helper_functions/signedFile");
+
+const FIELDS = ["srcmIdNumber", "satsangCentreName", "preceptorsName", "preceptorsContactNumber", "preceptorsEmail", "srcmIdFilename"];
+const fail = (res, error, status = 400) => {
+  console.error("SRCM details:", error.message);
+  return res.status(status).send({ code: `CH${status}`, status: "failed", err: error.message });
+};
+
 module.exports = {
   uploadSrcmDetails: async (req, res) => {
-    try{
-    let s3Link = await s3uploadHelper.s3Upload(
-      req.file,
-      process.env.SRCM_BUCKET_NAME
-    );
-    return res.send({ fileName: s3Link });
-    }
-    catch(e){
-      console.log(e)
-      return res.status(400).send({
-        code: "CH400",
-        status: "failed",
-        err: e?.message,
-      });
+    try {
+      const fileName = await s3Upload(req.file, process.env.SRCM_BUCKET_NAME);
+      return res.send({ code: "CH200", status: "success", fileName, fileUrl: signedSrcmPath(fileName) });
+    } catch (error) {
+      return fail(res, error);
     }
   },
-  getSrcmDetails: async (req,res) => {
-    try{
-      let pd= await srcmDetailsSchema.findOne({clientID:req.userId})
-      .select({'_id':0,'clientID':0})
-      return res.send({
-        code: "CH200",
-        status: "success",
-        data:pd
-      }) 
-    } catch(e) {
-      console.log(e);
-      return res.status(400).send({
-        code: "CH400",
-        status: "failed",
-        e,
-      }); 
-    }
-  },
-  postSrcmDetails: async (req,res) => {
-    let body = req.body;
-    console.log("srcm",{body})
-    // let keys = ["srcmIdNumber","satsangCentreName","preceptorsName","preceptorsContactNumber","preceptorsEmail","srcmIdFilename"];
-    // if (!validationFunc.validateBody(keys, body)) {
-    //   return res.status(400).send({
-    //     code: "CH400",
-    //     status: "failed",
-    //     err: "Invalid body. Please try again.",
-    //   });
-    // }
-    try{
-      await srcmDetailsSchema.findOneAndUpdate({clientID: req.userId},{
-        srcmIdNumber:body.srcmIdNumber,
-        satsangCentreName:body.satsangCentreName,
-        preceptorsName:body.preceptorsName,
-        preceptorsContactNumber:body.preceptorsContactNumber,
-        preceptorsEmail:body.preceptorsEmail,
-        srcmIdFilename:body.srcmIdFilename,
-        clientID: req.userId
-      },{upsert:true});
-      return res.send({
-        code: "CH200",
-        status: "success",
-        message: "SRCM details updated successfully!",
-      });
-    }
-    catch(err){
-      console.log(err)
-      return res.status(400).send({
-        code: "CH400",
-        status: "failed",
-        err,
-      });
-    }
-  },
-  downloadSrcmId: async (req, res) => {
-    let fileName = req.params.fileName;
-    try{
-      let data = await s3uploadHelper.s3Download(
-        fileName,
-        process.env.SRCM_BUCKET_NAME
-      );
-      res.setHeader("Content-Type", data.ContentType);
-      res.setHeader(
-        "Content-Disposition",
-        `attachment; filename="abhyasiMatrimony_srcmid_${fileName}"`
-      );
-      return res.send(data.Body);
-    }
-    catch(err){
-      console.log(err)
-      return res.status(400).send({
-        code: "CH400",
-        status: "failed",
-        err: "File not found in our storage. Please check the key.",
-      });
-    }
 
+  getSrcmDetails: async (req, res) => {
+    try {
+      const data = await srcmDetailsSchema.findOne({ clientID: req.userId }).select("-_id -clientID -__v").lean();
+      return res.send({ code: "CH200", status: "success", data: data && { ...data, fileUrl: signedSrcmPath(data.srcmIdFilename) } });
+    } catch (error) {
+      return fail(res, error);
+    }
+  },
+
+  postSrcmDetails: async (req, res) => {
+    try {
+      const details = Object.fromEntries(FIELDS.filter((field) => req.body[field] !== undefined).map((field) => [field, req.body[field]]));
+      await srcmDetailsSchema.findOneAndUpdate({ clientID: req.userId }, { $set: details }, { upsert: true });
+      return res.send({ code: "CH200", status: "success", message: "SRCM details updated successfully!" });
+    } catch (error) {
+      return fail(res, error.name === "CastError" ? new Error("Please check the preceptor's contact number.") : error);
+    }
+  },
+
+  /** ID proofs open only through the signed links that the member and the admin panel receive. */
+  downloadSrcmId: async (req, res) => {
+    try {
+      const { fileName } = req.params;
+      if (!isSignedLink(fileName, req.query)) return fail(res, new Error("This link has expired. Please open the page again."), 403);
+      const { Body, ContentType } = await s3Download(fileName, process.env.SRCM_BUCKET_NAME);
+      res.set({ "Content-Type": ContentType, "Cache-Control": "private, max-age=3600", "Content-Disposition": "inline" });
+      return res.send(Body);
+    } catch (error) {
+      return fail(res, error, 404);
+    }
   },
 };

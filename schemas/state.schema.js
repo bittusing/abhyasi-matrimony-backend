@@ -8,5 +8,7 @@ const stateSchema = new mongoose.Schema({
     }]
 });
 
+// Fields that queries search by
+stateSchema.index({ country_id: 1 });
 const Career = mongoose.model("State", stateSchema);
 module.exports = Career;

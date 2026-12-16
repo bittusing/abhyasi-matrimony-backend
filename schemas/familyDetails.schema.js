@@ -26,5 +26,7 @@ const familySchema = new mongoose.Schema({
   },
 });
 
+// Fields that queries search by
+familySchema.index({ clientID: 1 });
 const Career = mongoose.model("FamilyDetails", familySchema);
 module.exports = Career;

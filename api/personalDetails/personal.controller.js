@@ -3,6 +3,7 @@ const userSchema = require("../../schemas/user.schema");
 const familySchema = require("../../schemas/familyDetails.schema");
 const lifestyleSchema = require("../../schemas/lifestyle.schema");
 const personalDetailsSchema = require("../../schemas/personalDetails.schema");
+const { toCodes } = require("../../helper_functions/lookups");
 
 module.exports = {
   updatePersonalDetails: async (req, res) => {
@@ -47,7 +48,7 @@ module.exports = {
       }
 
       await personalDetailsSchema.findOneAndUpdate(
-        { clientID: req.userId  },pdObj,{ upsert: true });
+        { clientID: req.userId }, await toCodes(pdObj), { upsert: true });
 
       return res.send({
         code: "CH200",
@@ -55,11 +56,11 @@ module.exports = {
         message: "Personal details updated successfully!",
       });
     } catch (err) {
-      console.log({ err });
+      console.error("Personal details:", err.message);
       return res.status(400).send({
         code: "CH400",
         status: "failed",
-        err,
+        err: "Some details could not be saved. Please check them and try again.",
       });
     }
   },
@@ -74,7 +75,7 @@ module.exports = {
       data: pd,
     }); 
     } catch(e) {
-      console.log(e);
+      console.error(e);
       return res.status(400).send({
         code: "CH400",
         status: "failed",
@@ -97,13 +98,13 @@ module.exports = {
           "income": body?.income,
           "motherTongue": body?.motherTongue
         }
-        let updateData = await personalDetailsSchema.updateOne({ "clientID": id }, personalDetailsbody)
+        let updateData = await personalDetailsSchema.updateOne({ "clientID": id }, await toCodes(personalDetailsbody))
       }
       else if (body.section == "critical") {
         let personalDetailsbody = {
           "dob": new Date(body?.dob)
         }
-        let updateData = await personalDetailsSchema.updateOne({ "clientID": id  }, personalDetailsbody)
+        let updateData = await personalDetailsSchema.updateOne({ "clientID": id  }, await toCodes(personalDetailsbody))
       }
       else if (body.section == "about") {
         let userDetailsbody = {
@@ -116,7 +117,7 @@ module.exports = {
           "hivPositive": body?.hivPositive,
           "disability": body?.disability,
         }
-        let updateData = await personalDetailsSchema.updateOne({ "clientID": id  }, personalDetailsbody)
+        let updateData = await personalDetailsSchema.updateOne({ "clientID": id  }, await toCodes(personalDetailsbody))
         let updateUserData = await userSchema.updateOne({ "_id": id }, userDetailsbody)
       }
       else if (body.section == "education") {
@@ -126,7 +127,7 @@ module.exports = {
           "education.aboutEducation": body?.aboutEducation,
           "education.school": body?.school,
         }
-        let updateData = await personalDetailsSchema.updateOne({ "clientID": id }, personalDetailsbody)
+        let updateData = await personalDetailsSchema.updateOne({ "clientID": id }, await toCodes(personalDetailsbody))
       }
       else if (body.section == "career") {
         let personalDetailsbody = {
@@ -136,7 +137,7 @@ module.exports = {
           "organisationName": body?.organisationName,
           "interestedInSettlingAbroad":body?.interestedInSettlingAbroad
         }
-        let updateData = await personalDetailsSchema.updateOne({ "clientID": id }, personalDetailsbody)
+        let updateData = await personalDetailsSchema.updateOne({ "clientID": id }, await toCodes(personalDetailsbody))
       }
       else if (body.section == "family") {
         let familyDetailsbody = {
@@ -178,7 +179,7 @@ module.exports = {
           "stateOfBirth": body?.stateOfBirth,
           "timeOfBirth": body?.timeOfBirth,
         }
-        let updateData = await personalDetailsSchema.updateOne({ "clientID": id }, kundaliDetailsbody)
+        let updateData = await personalDetailsSchema.updateOne({ "clientID": id }, await toCodes(kundaliDetailsbody))
       }
       else if (body.section == "lifestyle") {
         let lifestyleDetailsbody = {
@@ -217,7 +218,7 @@ module.exports = {
         message: "User details updated successfully.",
       });
     } catch (e) {
-      console.log(e)
+      console.error(e);
       return res.status(400).send({
         code: "CH400",
         status: "failed",
@@ -228,11 +229,12 @@ module.exports = {
   getUserProfileData: async (req, res) => {
     try {
       let id = req.userId;
-      //console.log({id})
-      let userData = await userSchema.findById(id);
-      let familyData = await familySchema.findOne({ "clientID": id });
-      let lifeStyleData = await lifestyleSchema.findOne({ "clientID": id });
-      let personalDetailsData = await personalDetailsSchema.findOne({ "clientID": id });
+      const [userData, familyData, lifeStyleData, personalDetailsData] = await Promise.all([
+        userSchema.findById(id).select("name heartsId profilePic description email phoneNumber alternateEmail altMobileNumber landline").lean(),
+        familySchema.findOne({ clientID: id }).lean(),
+        lifestyleSchema.findOne({ clientID: id }).lean(),
+        personalDetailsSchema.findOne({ clientID: id }).lean(),
+      ]);
       let result = {
         "miscellaneous":{
           "country":personalDetailsData?.country,
@@ -251,7 +253,7 @@ module.exports = {
           "religion": personalDetailsData?.religion,
           "residentialStatus": personalDetailsData?.residentialStatus,
           "name":userData?.name,
-          "gender":userData?.gender,
+          "gender":personalDetailsData?.gender,
           "income":personalDetailsData?.income,
           "motherTongue":personalDetailsData?.motherTongue
         },
@@ -344,7 +346,7 @@ module.exports = {
         data: result,
       });
     } catch (e) {
-      console.log(e)
+      console.error(e);
       return res.status(400).send({
         code: "CH400",
         status: "failed",

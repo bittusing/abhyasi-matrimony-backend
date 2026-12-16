@@ -21,7 +21,7 @@ const authenticate = async () => {
             throw new Error('Failed to get access token');
         }
     } catch (error) {
-        console.log('Authentication Error:', error.response?.data || error.message);
+        console.error('KYC provider login error:', error.response?.data?.message || error.message);
         throw error;
     }
 };
@@ -29,9 +29,7 @@ const authenticate = async () => {
 // Generate OTP for Aadhaar verification
 const generateAadhaarOTP = async (aadhaarNumber) => {
     try {
-        console.log("Authenticating for Aadhaar OTP generation...");
         const accessToken = await authenticate();
-        console.log("Access token received:", accessToken ? "Yes" : "No");
         
         const requestBody = {
             "@entity": "in.co.sandbox.kyc.aadhaar.okyc.otp.request",
@@ -40,8 +38,6 @@ const generateAadhaarOTP = async (aadhaarNumber) => {
             "reason": "User verification for AbhyasiMatrimony matrimonial platform"
         };
         
-        console.log("Generating OTP for Aadhaar:", aadhaarNumber);
-        console.log("Request Body:", JSON.stringify(requestBody, null, 2));
         
         const response = await axios.post(
             'https://api.sandbox.co.in/kyc/aadhaar/okyc/otp',
@@ -56,16 +52,13 @@ const generateAadhaarOTP = async (aadhaarNumber) => {
             }
         );
         
-        console.log("Generate OTP Success Response:", JSON.stringify(response.data, null, 2));
         
         return {
             success: true,
             data: response.data
         };
     } catch (error) {
-        console.log('Generate OTP Error - Status:', error.response?.status);
-        console.log('Generate OTP Error - Data:', JSON.stringify(error.response?.data, null, 2));
-        console.log('Generate OTP Error - Message:', error.message);
+        console.error('Aadhaar OTP error:', error.response?.status, error.response?.data?.message || error.message);
         return {
             success: false,
             error: error.response?.data || error.message
@@ -81,7 +74,6 @@ const verifyAadhaarOTP = async (referenceId, otp) => {
         // Convert referenceId to string if it's a number
         const refIdString = String(referenceId);
         
-        console.log("Verifying with referenceId:", refIdString, "OTP:", otp);
         
         const response = await axios.post(
             'https://api.sandbox.co.in/kyc/aadhaar/okyc/otp/verify',
@@ -100,14 +92,13 @@ const verifyAadhaarOTP = async (referenceId, otp) => {
             }
         );
         
-        console.log("Verify OTP Success Response:", JSON.stringify(response.data, null, 2));
         
         return {
             success: true,
             data: response.data
         };
     } catch (error) {
-        console.log('Verify OTP Error:', error.response?.data || error.message);
+        console.error('Aadhaar OTP check error:', error.response?.status, error.response?.data?.message || error.message);
         return {
             success: false,
             error: error.response?.data || error.message

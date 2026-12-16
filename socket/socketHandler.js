@@ -1,28 +1,20 @@
-const chatService = require("../api/chatController/chat.service");
 const jwt = require("jsonwebtoken");
+const chatService = require("../api/chatController/chat.service");
 
-// Store active users: { userId: socketId }
-const activeUsers = new Map();
-
-// Store typing status: { roomId: { userId: isTyping } }
-const typingStatus = new Map();
+/**
+ * Live chat. Every device of a member joins the room with the member's id, so all open tabs stay in step.
+ * Members who talk to somebody also join "presence:<that id>" and hear when they come online or leave.
+ */
+const connections = new Map(); // member id -> number of open connections
+const presenceRoom = (id) => `presence:${id}`;
 
 module.exports = (io) => {
-  // Socket authentication middleware
   io.use((socket, next) => {
     try {
-      const token = socket.handshake.auth.token || socket.handshake.headers.authorization;
-      
-      if (!token) {
-        return next(new Error("Authentication error: No token provided"));
-      }
-
-      // Remove 'Bearer ' if present
-      const cleanToken = token.replace('Bearer ', '');
-      
-      // Verify JWT token
-      const decoded = jwt.verify(cleanToken, process.env.SECRET_KEY);
-      socket.userId = decoded.userId;
+      const token = (socket.handshake.auth.token || socket.handshake.headers.authorization || "").replace("Bearer ", "");
+      const decoded = jwt.verify(token, process.env.SECRET_KEY);
+      if (decoded.purpose) throw new Error("Not a login token");
+      socket.userId = String(decoded.userId);
       next();
     } catch (error) {
       next(new Error("Authentication error: Invalid token"));
@@ -30,166 +22,80 @@ module.exports = (io) => {
   });
 
   io.on("connection", (socket) => {
-    const userId = socket.userId;
-    
-    // Don't log in production (CloudWatch costs)
-    if (process.env.IS_PROD !== "TRUE") {
-      console.log(`User connected: ${userId}, Socket: ${socket.id}`);
-    }
-
-    // Store active user
-    activeUsers.set(userId, socket.id);
-
-    // Notify all users that this user is online
-    socket.broadcast.emit("user_online", { userId });
-
-    // Send online users list to newly connected user
-    const onlineUserIds = Array.from(activeUsers.keys());
-    socket.emit("online_users", { userIds: onlineUserIds });
-
-    // Join user to their personal room
+    const { userId } = socket;
     socket.join(userId);
+    connections.set(userId, (connections.get(userId) || 0) + 1);
+    if (connections.get(userId) === 1) io.to(presenceRoom(userId)).emit("user_online", { userId });
 
-    // Handle sending message
-    socket.on("send_message", async (data) => {
+    const watch = (ids) => {
+      ids.forEach((id) => socket.join(presenceRoom(id)));
+      return ids.filter((id) => connections.has(id));
+    };
+    chatService
+      .getChatPartners(userId)
+      .then((ids) => socket.emit("online_users", { userIds: watch(ids) }))
+      .catch((error) => console.error("Chat partners:", error.message));
+
+    /** Sent by a chat window that is opened for the first time with somebody. */
+    socket.on("watch_user", (data) => {
+      const id = typeof data?.userId === "string" ? data.userId.slice(0, 40) : "";
+      if (id && watch([id]).length) socket.emit("user_online", { userId: id });
+    });
+
+    socket.on("send_message", async (data = {}) => {
+      const { receiverId, message, messageType = "text", tempId } = data;
       try {
-        const { receiverId, message, messageType = 'text' } = data;
-        
-        if (!receiverId || !message) {
-          socket.emit("error", { message: "receiverId and message are required" });
-          return;
-        }
-
-        // Check if first-time chat initiation
-        const hasInitiated = await chatService.hasInitiatedChat(userId, receiverId);
-        
-        let creditInfo = {
-          creditDeducted: false,
-          message: "Chat already initiated"
-        };
-
-        // If first time, deduct credit
-        if (!hasInitiated) {
-          try {
-            creditInfo = await chatService.initiateChat(userId, receiverId);
-          } catch (error) {
-            socket.emit("error", { 
-              message: error.message,
-              type: "credit_error"
-            });
-            return;
-          }
-        }
-
-        // Save message to database
-        const savedMessage = await chatService.saveMessage(userId, receiverId, message, messageType);
-
-        // Prepare message object
-        const messageObj = {
-          _id: savedMessage._id,
-          messageId: savedMessage._id,
+        const saved = await chatService.sendMessage(userId, receiverId, message, messageType);
+        const receiver = String(receiverId);
+        const isOnline = connections.has(receiver);
+        const payload = {
+          _id: saved._id,
+          messageId: saved._id,
           senderId: userId,
-          receiverId: receiverId,
+          receiverId: receiver,
           sender_id: userId,
-          receiver_id: receiverId,
-          message: message,
-          messageType: messageType,
+          receiver_id: receiver,
+          message: saved.message,
+          messageType: saved.messageType,
           isRead: false,
-          isDelivered: false,
-          createdAt: savedMessage.createdAt,
-          creditDeducted: creditInfo.creditDeducted,
-          tempId: data.tempId // Include tempId for matching
+          isDelivered: isOnline,
+          createdAt: saved.createdAt,
+          creditDeducted: false,
+          tempId, // lets the sender match it with the message already on screen
         };
-
-        // Send to sender (confirmation)
-        socket.emit("message_sent", messageObj);
-
-        // Send to receiver if online
-        const receiverSocketId = activeUsers.get(receiverId);
-        if (receiverSocketId) {
-          io.to(receiverSocketId).emit("receive_message", messageObj);
-          
-          // Mark as delivered
-          await chatService.markAsDelivered([savedMessage._id]);
-          
-          // Update delivery status
-          messageObj.isDelivered = true;
-          
-          // Notify sender that message was delivered
-          socket.emit("message_delivered", { 
-            messageId: savedMessage._id,
-            receiverId: receiverId,
-            tempId: data.tempId
-          });
+        io.to(userId).emit("message_sent", payload);
+        socket.join(presenceRoom(receiver));
+        if (isOnline) {
+          io.to(receiver).emit("receive_message", payload);
+          io.to(userId).emit("message_delivered", { messageId: saved._id, receiverId: receiver, tempId });
+          await chatService.markAsDelivered([saved._id]);
         }
-
       } catch (error) {
-        console.error("Send message error:", error);
-        socket.emit("error", { message: error.message });
+        console.error("Send message error:", error.message);
+        socket.emit("error", { message: error.message, type: error.type, tempId });
       }
     });
 
-    // Handle typing indicator
-    socket.on("typing", (data) => {
-      const { receiverId, isTyping } = data;
-      
-      if (!receiverId) return;
-
-      const receiverSocketId = activeUsers.get(receiverId);
-      if (receiverSocketId) {
-        io.to(receiverSocketId).emit("user_typing", {
-          userId: userId,
-          isTyping: isTyping
-        });
-      }
+    socket.on("typing", ({ receiverId, isTyping } = {}) => {
+      // Only within a conversation: both sides then watch each other.
+      if (typeof receiverId === "string" && socket.rooms.has(presenceRoom(receiverId))) io.to(receiverId).emit("user_typing", { userId, isTyping: Boolean(isTyping) });
     });
 
-    // Handle message read
-    socket.on("mark_as_read", async (data) => {
+    socket.on("mark_as_read", async ({ senderId } = {}) => {
+      if (typeof senderId !== "string") return;
       try {
-        const { senderId } = data;
-        
-        if (!senderId) return;
-
-        // Mark messages as read
         await chatService.markAsRead(senderId, userId);
-
-        // Notify sender that messages were read
-        const senderSocketId = activeUsers.get(senderId);
-        if (senderSocketId) {
-          io.to(senderSocketId).emit("messages_read", {
-            readBy: userId
-          });
-        }
-
+        io.to(senderId).emit("messages_read", { readBy: userId });
       } catch (error) {
-        console.error("Mark as read error:", error);
+        console.error("Mark as read error:", error.message);
       }
     });
 
-    // Handle disconnect
-    socket.on("disconnect", (reason) => {
-      if (process.env.IS_PROD !== "TRUE") {
-        console.log(`User disconnected: ${userId}, Socket: ${socket.id}, Reason: ${reason}`);
-      }
-      
-      // Remove from active users
-      activeUsers.delete(userId);
-
-      // Notify all users that this user is offline
-      socket.broadcast.emit("user_offline", { userId });
-    });
-
-    // Handle errors
-    socket.on("error", (error) => {
-      console.error("Socket error:", error);
+    socket.on("disconnect", () => {
+      const left = (connections.get(userId) || 1) - 1;
+      if (left > 0) return connections.set(userId, left);
+      connections.delete(userId);
+      io.to(presenceRoom(userId)).emit("user_offline", { userId });
     });
   });
-
-  // Return helper functions
-  return {
-    getActiveUsers: () => Array.from(activeUsers.keys()),
-    isUserOnline: (userId) => activeUsers.has(userId),
-    getSocketId: (userId) => activeUsers.get(userId)
-  };
 };

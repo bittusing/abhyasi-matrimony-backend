@@ -1,22 +1,37 @@
 const AWS = require("aws-sdk");
-// require('dotenv').config();
-// AWS S3 configuration
-const s3 = new AWS.S3({
-  accessKeyId: '',
-  secretAccessKey: '',
-  region: '',
-});
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
+
+// Local development: set LOCAL_STORAGE_DIR to keep uploads on disk instead of S3.
+const LOCAL_DIR = process.env.LOCAL_STORAGE_DIR;
+const CONTENT_TYPES = { ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif", ".svg": "image/svg+xml", ".pdf": "application/pdf" };
+const localPath = (bucketName, key) => path.join(LOCAL_DIR, path.basename(bucketName || "default"), path.basename(key));
+
+// Credentials come from the environment. When they are not set, the SDK falls
+// back to its default chain (for example an IAM role on EC2/ECS).
+const s3Config = { region: process.env.AWS_REGION };
+if (process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY) {
+  s3Config.accessKeyId = process.env.AWS_ACCESS_KEY_ID;
+  s3Config.secretAccessKey = process.env.AWS_SECRET_ACCESS_KEY;
+}
+const s3 = new AWS.S3(s3Config);
 const s3Upload = async (file,bucketName) => {
   if(!file) throw new Error("No file found!");
-  let fileName=new Date().getTime()+'-'+file.originalname.replace(/\s/g, '');
+  let fileName=`${Date.now()}-${crypto.randomBytes(6).toString("hex")}${path.extname(file.originalname || "").toLowerCase().replace(/[^.a-z0-9]/g, "")}`;
   const params = {
     Bucket: bucketName,
     Key: fileName,
     Body: file.buffer,
     ContentType: file.mimetype,
   };
-  console.log({ params });
   try{
+  if (LOCAL_DIR) {
+    const target = localPath(bucketName, fileName);
+    await fs.promises.mkdir(path.dirname(target), { recursive: true });
+    await fs.promises.writeFile(target, file.buffer);
+    return fileName;
+  }
   const stored =await s3.upload(params).promise();
   return fileName;
   }
@@ -31,12 +46,20 @@ const s3Download = async (fileKey,bucketName) =>{
     Key: fileKey
   };
   try{
+  if (LOCAL_DIR) {
+    const Body = await fs.promises.readFile(localPath(bucketName, fileKey));
+    return { Body, ContentType: CONTENT_TYPES[path.extname(fileKey).toLowerCase()] || "application/octet-stream" };
+  }
   return await s3.getObject(params).promise();
   }
   catch(err){
-    return err
+    throw new Error("File not found.");
   }
 }
+const s3Delete = async (fileKey, bucketName) => {
+  if (LOCAL_DIR) return fs.promises.rm(localPath(bucketName, fileKey), { force: true });
+  return s3.deleteObject({ Bucket: bucketName, Key: fileKey }).promise();
+};
 const s3ListAllKeys = async (bucketName, prefix) => {
   const keys = [];
   let ContinuationToken = undefined;
@@ -78,52 +101,5 @@ const s3FileExists = async (s3Link, bucketName) => {
   }
 }
 
-module.exports = { s3Upload, s3Download, s3FileExists,s3ListAllKeys };
+module.exports = { s3Upload, s3Download, s3Delete, s3FileExists,s3ListAllKeys };
 
-
-// const { S3Client, ListObjectsV2Command, GetObjectCommand } = require("@aws-sdk/client-s3");
-// const dotenv = require("dotenv");
-// dotenv.config();
-
-// const s3 = new S3Client({
-//   region: '',
-//   credentials: {
-//     accessKeyId: '',
-//     secretAccessKey: '',
-//   },
-// });
-
-// // List all object keys from bucket
-// async function s3ListAllKeys(bucketName, prefix = "") {
-//   try {
-//     const command = new ListObjectsV2Command({
-//       Bucket: bucketName,
-//       Prefix: prefix, // "" means root
-//     });
-
-//     const response = await s3.send(command);
-//     const keys = response.Contents?.map(obj => obj.Key) || [];
-//     return keys;
-
-//   } catch (error) {
-//     console.error("Error listing keys:", error.message);
-//     return [];
-//   }
-// }
-
-// // Download object from S3
-// async function s3Download(key, bucketName) {
-//   try {
-//     const command = new GetObjectCommand({
-//       Bucket: bucketName,
-//       Key: key,
-//     });
-
-//     return await s3.send(command);
-//   } catch (error) {
-//     console.error(`Error downloading ${key}:`, error.message);
-//     return null;
-//   }
-// }
-
-// module.exports = { s3ListAllKeys, s3Download };

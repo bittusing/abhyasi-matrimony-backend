@@ -1,228 +1,133 @@
+const mongoose = require("mongoose");
 const chatSchema = require("../../schemas/chat.schema");
 const chatInitiationSchema = require("../../schemas/chatInitiation.schema");
 const userSchema = require("../../schemas/user.schema");
-const mongoose = require("mongoose");
+const membershipService = require("../../services/membership/membershipService");
+const { displayName } = require("../../helper_functions/profileLabels");
+
+const MAX_LENGTH = 4000;
+const idOf = (value) => new mongoose.Types.ObjectId(String(value));
+const between = (a, b) => ({ $or: [{ sender_id: idOf(a), receiver_id: idOf(b) }, { sender_id: idOf(b), receiver_id: idOf(a) }] });
+
+/**
+ * Who may write to whom: starting a conversation needs a plan with chat, replying to someone
+ * who wrote first is free. Nobody can write when either of the two has blocked the other.
+ */
+async function checkChatAccess(senderId, receiverId) {
+  if (!mongoose.isValidObjectId(receiverId) || String(senderId) === String(receiverId)) throw new Error("This member was not found.");
+  const [sender, receiver, started] = await Promise.all([
+    userSchema.findById(senderId).select("memberShipExpiryDate planBenefits.flags blockList").lean(),
+    userSchema.findById(receiverId).select("isVerified blockList").lean(),
+    chatInitiationSchema.exists({ $or: [{ initiator_id: senderId, receiver_id: receiverId }, { initiator_id: receiverId, receiver_id: senderId }] }),
+  ]);
+  if (!sender) throw new Error("User not found");
+  const blocks = (user, id) => (user.blockList || []).some((each) => String(each) === String(id));
+  const no = (reason) => ({ canChat: false, alreadyInitiated: Boolean(started), reason, message: REASONS[reason] });
+
+  if (!receiver || !receiver.isVerified || blocks(receiver, senderId)) return no("unavailable");
+  if (blocks(sender, receiverId)) return no("blocked");
+  if (started) return { canChat: true, alreadyInitiated: true };
+  if (!membershipService.isActive(sender)) return no("membership_expired");
+  if (!membershipService.hasBenefit(sender, "chat")) return no("not_in_plan");
+  return { canChat: true, alreadyInitiated: false };
+}
+
+const REASONS = {
+  unavailable: "This member is not available for chat.",
+  blocked: "You have blocked this member. Unblock them to chat.",
+  not_in_plan: "Chat is not included in your plan. Please upgrade to chat.",
+  membership_expired: "You need a membership plan to start a chat.",
+};
+
+/** Checks access, starts the conversation when needed and saves the message. */
+async function sendMessage(senderId, receiverId, message, messageType = "text") {
+  const text = typeof message === "string" ? message.trim() : "";
+  if (!text) throw new Error("Please write a message.");
+  if (text.length > MAX_LENGTH) throw new Error(`A message can have up to ${MAX_LENGTH} characters.`);
+  const access = await checkChatAccess(senderId, receiverId);
+  if (!access.canChat) throw Object.assign(new Error(access.message), { type: "credit_error" });
+  if (!access.alreadyInitiated) {
+    const pair = { initiator_id: senderId, receiver_id: receiverId };
+    await chatInitiationSchema.updateOne(pair, { $setOnInsert: { ...pair, creditDeducted: false } }, { upsert: true });
+  }
+  return chatSchema.create({ sender_id: senderId, receiver_id: receiverId, message: text, messageType });
+}
+
+/** What a chat shows about the other member */
+function chatMember(user) {
+  const photo = user.profilePic?.find((pic) => pic.primary) || user.profilePic?.[0];
+  return { userName: displayName(user.name) || `ABH-${user.heartsId}`, photoId: photo?.id || null };
+}
+
+async function getChatHistory(userId, otherUserId, page = 1, limit = 50) {
+  if (!mongoose.isValidObjectId(otherUserId)) throw new Error("This member was not found.");
+  const size = Math.min(100, Math.max(1, limit || 50));
+  const current = Math.max(1, page || 1);
+  const skip = (current - 1) * size;
+  const query = between(userId, otherUserId);
+  const [messages, totalMessages, other] = await Promise.all([
+    chatSchema.find(query).sort({ createdAt: -1 }).skip(skip).limit(size).lean(),
+    chatSchema.countDocuments(query),
+    userSchema.findById(otherUserId).select("name heartsId profilePic isVerified").lean(),
+  ]);
+  return {
+    member: other && (other.isVerified || totalMessages > 0) ? chatMember(other) : null,
+    messages: messages.reverse(), // oldest first
+    totalMessages,
+    currentPage: current,
+    totalPages: Math.ceil(totalMessages / size),
+    hasMore: skip + messages.length < totalMessages,
+  };
+}
+
+/** All conversations with their last message and unread count, newest first. */
+async function getChatList(userId) {
+  const me = idOf(userId);
+  const conversations = await chatSchema.aggregate([
+    { $match: { $or: [{ sender_id: me }, { receiver_id: me }] } },
+    { $sort: { createdAt: -1 } },
+    {
+      $group: {
+        _id: { $cond: [{ $eq: ["$sender_id", me] }, "$receiver_id", "$sender_id"] },
+        lastMessage: { $first: "$message" },
+        lastMessageTime: { $first: "$createdAt" },
+        lastSender: { $first: "$sender_id" },
+        unreadCount: { $sum: { $cond: [{ $and: [{ $eq: ["$receiver_id", me] }, { $eq: ["$isRead", false] }] }, 1, 0] } },
+      },
+    },
+    { $sort: { lastMessageTime: -1 } },
+  ]);
+  const users = await userSchema.find({ _id: { $in: conversations.map(({ _id }) => _id) } }).select("name heartsId profilePic").lean();
+  const userOf = new Map(users.map((user) => [String(user._id), user]));
+
+  return conversations.map(({ _id, lastMessage, lastMessageTime, lastSender, unreadCount }) => {
+    const user = userOf.get(String(_id));
+    const photo = user?.profilePic?.find((pic) => pic.primary) || user?.profilePic?.[0];
+    return {
+      userId: _id,
+      userName: user ? displayName(user.name) || `ABH-${user.heartsId}` : "Member no longer here",
+      heartsId: user?.heartsId,
+      profilePic: photo?.s3Link || null,
+      photoId: photo?.id || null,
+      lastMessage,
+      lastMessageTime,
+      unreadCount,
+      isLastMessageFromMe: String(lastSender) === String(userId),
+    };
+  });
+}
 
 module.exports = {
-  // Check if user has already initiated chat with receiver
-  hasInitiatedChat: async (initiatorId, receiverId) => {
-    try {
-      const initiation = await chatInitiationSchema.findOne({
-        initiator_id: initiatorId,
-        receiver_id: receiverId
-      });
-      return !!initiation;
-    } catch (error) {
-      throw error;
-    }
+  checkChatAccess,
+  sendMessage,
+  getChatHistory,
+  getChatList,
+  markAsDelivered: (messageIds) => chatSchema.updateMany({ _id: { $in: messageIds } }, { $set: { isDelivered: true } }),
+  markAsRead: (senderId, receiverId) => chatSchema.updateMany({ sender_id: senderId, receiver_id: receiverId, isRead: false }, { $set: { isRead: true } }),
+  getUnreadCount: (userId) => chatSchema.countDocuments({ receiver_id: userId, isRead: false }),
+  /** Everyone this member has a conversation with */
+  getChatPartners: async (userId) => {
+    const rows = await chatInitiationSchema.find({ $or: [{ initiator_id: userId }, { receiver_id: userId }] }).select("-_id initiator_id receiver_id").lean();
+    return [...new Set(rows.map((row) => String(String(row.initiator_id) === String(userId) ? row.receiver_id : row.initiator_id)))];
   },
-
-  // Deduct credit and mark chat as initiated
-  initiateChat: async (initiatorId, receiverId) => {
-    try {
-      // Check if already initiated
-      const alreadyInitiated = await module.exports.hasInitiatedChat(initiatorId, receiverId);
-      
-      if (alreadyInitiated) {
-        return {
-          success: true,
-          creditDeducted: false,
-          message: "Chat already initiated. No credit deducted."
-        };
-      }
-
-      // Check if user has enough credits
-      const user = await userSchema.findById(initiatorId).select('heartCoins memberShipExpiryDate');
-      
-      if (!user) {
-        throw new Error("User not found");
-      }
-
-      // Check if membership is active and has credits
-      const isMembershipActive = new Date().getTime() < new Date(user.memberShipExpiryDate).getTime();
-      
-      if (!isMembershipActive) {
-        throw new Error("Membership expired. Please renew to chat.");
-      }
-
-      if (user.heartCoins <= 0) {
-        throw new Error("Insufficient credits. Please purchase more credits to chat.");
-      }
-
-      // Deduct 1 credit
-      await userSchema.findByIdAndUpdate(initiatorId, {
-        $inc: { heartCoins: -1 }
-      });
-
-      // Mark chat as initiated
-      await chatInitiationSchema.create({
-        initiator_id: initiatorId,
-        receiver_id: receiverId,
-        creditDeducted: true
-      });
-
-      return {
-        success: true,
-        creditDeducted: true,
-        message: "1 credit deducted. Chat initiated successfully."
-      };
-    } catch (error) {
-      throw error;
-    }
-  },
-
-  // Save message to database
-  saveMessage: async (senderId, receiverId, message, messageType = 'text') => {
-    try {
-      const newMessage = await chatSchema.create({
-        sender_id: senderId,
-        receiver_id: receiverId,
-        message: message,
-        messageType: messageType,
-        isDelivered: false,
-        isRead: false
-      });
-
-      return newMessage;
-    } catch (error) {
-      throw error;
-    }
-  },
-
-  // Get chat history between two users
-  getChatHistory: async (userId, otherUserId, page = 1, limit = 50) => {
-    try {
-      const skip = (page - 1) * limit;
-
-      const messages = await chatSchema.find({
-        $or: [
-          { sender_id: userId, receiver_id: otherUserId },
-          { sender_id: otherUserId, receiver_id: userId }
-        ]
-      })
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(limit)
-        .lean();
-
-      const totalMessages = await chatSchema.countDocuments({
-        $or: [
-          { sender_id: userId, receiver_id: otherUserId },
-          { sender_id: otherUserId, receiver_id: userId }
-        ]
-      });
-
-      return {
-        messages: messages.reverse(), // Reverse to show oldest first
-        totalMessages,
-        currentPage: page,
-        totalPages: Math.ceil(totalMessages / limit),
-        hasMore: skip + messages.length < totalMessages
-      };
-    } catch (error) {
-      throw error;
-    }
-  },
-
-  // Get all chat conversations for a user
-  getChatList: async (userId) => {
-    try {
-      // Get all unique users this user has chatted with
-      const sentMessages = await chatSchema.distinct('receiver_id', { sender_id: userId });
-      const receivedMessages = await chatSchema.distinct('sender_id', { receiver_id: userId });
-      
-      // Combine and get unique user IDs
-      const allChatUserIds = [...new Set([...sentMessages, ...receivedMessages])];
-
-      // Get last message with each user
-      const chatList = await Promise.all(
-        allChatUserIds.map(async (otherUserId) => {
-          const lastMessage = await chatSchema.findOne({
-            $or: [
-              { sender_id: userId, receiver_id: otherUserId },
-              { sender_id: otherUserId, receiver_id: userId }
-            ]
-          })
-            .sort({ createdAt: -1 })
-            .lean();
-
-          const unreadCount = await chatSchema.countDocuments({
-            sender_id: otherUserId,
-            receiver_id: userId,
-            isRead: false
-          });
-
-          const otherUser = await userSchema.findById(otherUserId)
-            .select('name heartsId profilePic')
-            .lean();
-
-          return {
-            userId: otherUserId,
-            userName: otherUser?.name,
-            heartsId: otherUser?.heartsId,
-            profilePic: otherUser?.profilePic?.[0]?.s3Link || null,
-            lastMessage: lastMessage?.message,
-            lastMessageTime: lastMessage?.createdAt,
-            unreadCount: unreadCount,
-            isLastMessageFromMe: lastMessage?.sender_id.toString() === userId.toString()
-          };
-        })
-      );
-
-      // Sort by last message time and remove duplicates
-      const uniqueChatList = chatList.reduce((acc, chat) => {
-        // Check if this user already exists in the list
-        const exists = acc.find(c => c.userId.toString() === chat.userId.toString());
-        if (!exists) {
-          acc.push(chat);
-        }
-        return acc;
-      }, []);
-
-      uniqueChatList.sort((a, b) => new Date(b.lastMessageTime) - new Date(a.lastMessageTime));
-
-      return uniqueChatList;
-    } catch (error) {
-      throw error;
-    }
-  },
-
-  // Mark messages as delivered
-  markAsDelivered: async (messageIds) => {
-    try {
-      await chatSchema.updateMany(
-        { _id: { $in: messageIds } },
-        { $set: { isDelivered: true, updatedAt: new Date() } }
-      );
-      return true;
-    } catch (error) {
-      throw error;
-    }
-  },
-
-  // Mark messages as read
-  markAsRead: async (senderId, receiverId) => {
-    try {
-      await chatSchema.updateMany(
-        { sender_id: senderId, receiver_id: receiverId, isRead: false },
-        { $set: { isRead: true, updatedAt: new Date() } }
-      );
-      return true;
-    } catch (error) {
-      throw error;
-    }
-  },
-
-  // Get unread message count
-  getUnreadCount: async (userId) => {
-    try {
-      const count = await chatSchema.countDocuments({
-        receiver_id: userId,
-        isRead: false
-      });
-      return count;
-    } catch (error) {
-      throw error;
-    }
-  }
 };

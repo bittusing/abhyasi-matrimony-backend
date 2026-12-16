@@ -35,5 +35,7 @@ const partnerPrefSchema = new mongoose.Schema({
   },
 });
 
+// Fields that queries search by
+partnerPrefSchema.index({ clientID: 1 });
 const partner = mongoose.model("PartnerPreference", partnerPrefSchema);
 module.exports = partner;

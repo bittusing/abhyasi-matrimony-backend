@@ -20,7 +20,6 @@ module.exports = {
       },
       hashMapifyLabelValue:(jsonData)=>{
             let obj={};
-            console.log(jsonData)
             jsonData.forEach((each_obj)=>{
                   obj[each_obj.value]=each_obj.label
             })

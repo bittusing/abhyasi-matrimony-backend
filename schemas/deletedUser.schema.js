@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { countFields, flagFields } = require('../services/membership/planFeatures');
 
 const userSchema = new mongoose.Schema({
   name: {
@@ -55,6 +56,8 @@ const userSchema = new mongoose.Schema({
   // isDeleted: Boolean,
   deletionComment: String,
   reasonForDeletion: Number,
+  deletedAt: Date,
+  deletedBy: String, // "member" or "admin"
   createdAt: {
     type: Date,
     default: Date.now,
@@ -89,7 +92,9 @@ const userSchema = new mongoose.Schema({
     type: Date,
     default:null
   },
-  heartCoins: {type:Number,default:0},
+  // Uses left of each counted feature, and a copy of what the bought plan included.
+  balances: countFields(),
+  planBenefits: { counts: countFields(), flags: flagFields() },
   planName: {
     type: String,
     default:""

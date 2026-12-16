@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 
 const logFilePath = path.join(__dirname, '../logs', 'app.log');
+fs.mkdirSync(path.dirname(logFilePath), { recursive: true });
 const logStream = fs.createWriteStream(logFilePath, { flags: 'a' });
 
 const logger = (message) => {

@@ -1,116 +1,76 @@
-const jwt = require('jsonwebtoken');
+const jwt = require("jsonwebtoken");
+const userSchema = require("../schemas/user.schema");
 
-const generateToken = (userId,role) => {
-  const payload = { userId,role };
-  const secretKey = process.env.SECRET_KEY; 
-  const options = { expiresIn: '1000h' };
-  const token = jwt.sign(payload, secretKey, options);
-  return token;
+const sign = (payload, expiresIn) => jwt.sign(payload, process.env.SECRET_KEY, { expiresIn });
+
+/** The normal login token. */
+const generateToken = (userId, role) => sign({ userId, role }, "1000h");
+
+/** A short-lived token that can only be used to choose a new password. */
+const generateResetToken = (userId) => sign({ userId, purpose: "reset" }, "15m");
+
+const tokenFrom = (req) => (req.headers.authorization || "").replace(/^Bearer /, "");
+
+const refuse = (res, status, err) => res.status(status).json({ code: status === 403 ? "CH404" : `CH${status}`, status: "Error", err });
+
+const ACTIVITY_INTERVAL = 10 * 60 * 1000;
+const lastRecorded = new Map();
+
+/** Remembers when a member was last here ("Active today"), written at most once every ten minutes. */
+const recordActivity = (userId) => {
+  const now = Date.now();
+  if (now - (lastRecorded.get(userId) || 0) < ACTIVITY_INTERVAL) return;
+  if (lastRecorded.size > 50000) lastRecorded.clear();
+  lastRecorded.set(userId, now);
+  userSchema
+    .updateOne({ _id: userId }, { $set: { lastActiveAt: new Date(now) } })
+    .catch((error) => console.error("Could not record activity:", error.message));
 };
 
-const removeBearerFromToken = (token) => {
-  // Check if the token starts with "Bearer "
-  if (token && token.startsWith('Bearer ')) {
-    return token.replace('Bearer ', '');
-  }
-  // //console.log({token})
-  return token;
-};
-
-const protectedRoute = async (req, res, next) => {
-  let token = req.headers.authorization;
+/** Verifies the token and puts its content on the request. Sends the answer itself when it is not valid. */
+const readToken = (req, res, purpose) => {
+  const token = tokenFrom(req);
   if (!token) {
-    return res.status(401).json({
-      code: "CH401",
-      status: "Error",
-      err: "Authentication token not found. Please login again.",
-    });
+    refuse(res, 401, "Authentication token not found. Please login again.");
+    return null;
   }
-  //console.log(req.originalUrl);
-  
-  token = removeBearerFromToken(token);
-  console.log({token})
-  // if(token==process.env.SECURITY_TOKEN && ( req.originalUrl=="/api/interest/truncateDB")){
-  //   return next();
-  // }
   try {
-    const secretKey = process.env.SECRET_KEY; // Replace with your own secret key
-    const decoded = jwt.verify(token, secretKey);
+    const decoded = jwt.verify(token, process.env.SECRET_KEY);
+    if (decoded.purpose !== purpose) throw new Error("This token is for something else");
+    return decoded;
+  } catch (error) {
+    refuse(res, 401, error.name === "TokenExpiredError" ? "Session expired. Please login again." : "Invalid session token. Please login again.");
+    return null;
+  }
+};
+
+const protectedRoute = (req, res, next) => {
+  const decoded = readToken(req, res, undefined);
+  if (!decoded) return;
+  req.userId = decoded.userId;
+  recordActivity(decoded.userId);
+  next();
+};
+
+const passwordResetRoute = (req, res, next) => {
+  const decoded = readToken(req, res, "reset");
+  if (!decoded) return;
+  req.userId = decoded.userId;
+  next();
+};
+
+const adminProtectedRoute = async (req, res, next) => {
+  const decoded = readToken(req, res, undefined);
+  if (!decoded) return;
+  try {
+    // Ask the database as well, so that removing an admin takes effect at once.
+    const isAdmin = decoded.role === "admin" && (await userSchema.exists({ _id: decoded.userId, role: "admin" }));
+    if (!isAdmin) return refuse(res, 403, "You are not allowed to perform this action. Please contact admin.");
     req.userId = decoded.userId;
     next();
   } catch (error) {
-    console.log('JWT Verification Error:', error.name, error.message);
-    let errorMessage = "Authentication error. Please login again.";
-    
-    // Provide specific error messages based on JWT error type
-    if (error.name === 'TokenExpiredError') {
-      errorMessage = "Session expired. Please login again.";
-    } else if (error.name === 'JsonWebTokenError') {
-      errorMessage = "Invalid session token. Please login again.";
-    } else if (error.name === 'NotBeforeError') {
-      errorMessage = "Session not active yet. Please try again.";
-    }
-    
-    return res.status(401).json({
-      code: "CH401",
-      status: "Error",
-      err: errorMessage,
-    });
+    next(error);
   }
 };
-const customRoute = async (req, res, next) => {
-  let token = req.headers.authorization;
-  if (!token) {
-    return res.status(401).json({
-      code: "CH401",
-      status: "Error",
-      err: "Authentication token not found. Please login again.",
-    });
-  }
-  //console.log(req.originalUrl);
-  token = removeBearerFromToken(token);
-  if(token==process.env.SECURITY_TOKEN && ( req.originalUrl=="/api/lookup/getCountryCodeLookup")){
-    return next();
-  }
-  else{
-    return res.status(401).json({
-      code: "CH401",
-      status: "Error",
-      err: "Invalid authentication token. Please login again.",
-    });
-  }
-};
-const adminProtectedRoute = async (req, res, next) => {
-  let token = req.headers.authorization;
-  if (!token) {
-    return res.status(401).json({
-      code: "CH401",
-      status: "Error",
-      err: "Authentication token not found. Please login again.",
-    });
-  }
-  token = removeBearerFromToken(token);
-  try {
-    const secretKey = process.env.SECRET_KEY; // Replace with your own secret key
-    const decoded = jwt.verify(token, secretKey);
-    req.userId = decoded.userId;
-    // if (req.userId == "64dcb4aa53a6d21b4fdd424b")
-    if (decoded.role=="admin")
-      next();
-    else {
-      return res.status(403).json({
-        code: "CH404",
-        status: "Error",
-        err: "You are not allowed to perform this action. Please contact admin.",
-      });
-    }
-  } catch (error) {
-    console.log(error)
-    return res.status(401).json({
-      code: "CH401",
-      status: "Error",
-      err: "Admin session expired. Please login again.",
-    });
-  }
-};
-module.exports = { generateToken, protectedRoute,adminProtectedRoute,customRoute };
+
+module.exports = { generateToken, generateResetToken, protectedRoute, passwordResetRoute, adminProtectedRoute };

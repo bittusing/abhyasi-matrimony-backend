@@ -63,7 +63,7 @@ module.exports = {
         });
       }
     } catch (e) {
-      console.log(e);
+      console.error("KYC:", e.message);
       return res.status(400).send({
         code: "CH400",
         status: "failed",
@@ -86,12 +86,10 @@ module.exports = {
         });
       }
 
-      console.log("Verifying KYC OTP with:", { referenceId: body.referenceId, otp: body.otp });
 
       // Verify OTP
       const result = await kycHelper.verifyAadhaarOTP(body.referenceId, body.otp);
       
-      console.log("KYC Verification Result:", JSON.stringify(result, null, 2));
 
       if (result.success && result.data?.data?.status === "VALID") {
         // Save KYC data to user
@@ -125,21 +123,17 @@ module.exports = {
         });
       } else {
         // Update KYC status to failed
-        await userSchema.findByIdAndUpdate(req.userId, {
-          kycStatus: 'failed'
-        });
+        await userSchema.updateOne({ _id: req.userId, kycStatus: { $ne: 'verified' } }, { kycStatus: 'failed' });
 
-        console.log("KYC Verification Failed - Full Error:", result);
 
         return res.status(400).send({
           code: "CH400",
           status: "failed",
-          err: result.data?.data?.message || result.error?.message || "OTP verification failed. Please try again.",
-          details: result.error || result.data
+          err: result.data?.data?.message || result.error?.message || "OTP verification failed. Please try again."
         });
       }
     } catch (e) {
-      console.log("KYC Verify OTP Exception:", e);
+      console.error("KYC:", e.message);
       return res.status(400).send({
         code: "CH400",
         status: "failed",
@@ -175,7 +169,7 @@ module.exports = {
         kycData: user.kycData || {}
       });
     } catch (e) {
-      console.log(e);
+      console.error("KYC:", e.message);
       return res.status(400).send({
         code: "CH400",
         status: "failed",

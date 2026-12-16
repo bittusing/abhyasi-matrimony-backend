@@ -31,7 +31,7 @@ module.exports = {
         message: "Family details updated successfully!",
       });
     } catch (err) {
-      console.log(err)
+      console.error(err);
       return res.status(400).send({
         code: "CH400",
         status: "failed",

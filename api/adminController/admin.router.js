@@ -1,17 +1,35 @@
 const router = require("express").Router();
-const {
-  getAllUsers,
-  verifyUser,
-  grantMembership,
-  sendBulkNotifications,
-  testEmail
-} = require("./admin.controller");
+const admin = require("./admin.controller");
 const { adminProtectedRoute } = require("../../middlewares/auth");
 
-router.get("/getAllUsers/:type", adminProtectedRoute, getAllUsers);
-router.post("/triggerNotifications", sendBulkNotifications);
-router.get("/verifyUser/:id", adminProtectedRoute, verifyUser);
-router.post("/grantMembership", adminProtectedRoute, grantMembership);
-router.post("/testEmail", testEmail);
+router.use(adminProtectedRoute);
+
+router.get("/overview", admin.getOverview);
+
+router.get("/members", admin.getMembers);
+router.get("/members/export", admin.exportMembers);
+router.get("/members/:id", admin.getMember);
+router.patch("/members/:id", admin.updateMember);
+router.delete("/members/:id", admin.deleteMember);
+router.post("/members/:id/verify", admin.verifyUser);
+router.post("/members/:id/unverify", admin.unverifyMember);
+router.post("/members/:id/password", admin.setMemberPassword);
+router.post("/members/:id/endMembership", admin.endMembership);
+router.delete("/members/:id/photos/:photoId", admin.deleteMemberPhoto);
+router.get("/deletedMembers", admin.getDeletedMembers);
+
+router.get("/plans", admin.getPlans);
+router.post("/plans", admin.createPlan);
+router.post("/plans/:id", admin.updatePlan);
+router.post("/grantMembership", admin.grantMembership);
+
+router.get("/payments", admin.getPayments);
+router.get("/reviews", admin.getReviews);
+
+router.get("/settings", admin.getAdminSettings);
+router.post("/settings", admin.updateAdminSettings);
+router.post("/appVersion", admin.updateAppVersion);
+router.post("/triggerNotifications", admin.sendBulkNotifications);
+router.post("/testEmail", admin.testEmail);
 
 module.exports = router;

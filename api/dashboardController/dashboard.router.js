@@ -2,7 +2,6 @@ const router = require("express").Router();
 const {
   getAcceptanceData,
   getJustJoined,
-  visitProfile,
   shortListProfile,
   getMyShortListedProfiles,
   ignoreProfile,
@@ -14,7 +13,6 @@ const {
   blockProfile,
   getProfileVisitors,
   searchProfile,
-  getDetailView,
   getDetailView1,
   getMyBlockedProfiles,
   unblockProfile,
@@ -30,13 +28,13 @@ const {
   getMyMembershipDetails,
   getMyInterestedProfiles,
   updateNotificationCount,
-  updateName
+  getActivityCounts
 } = require("./dashboard.controller");
 const { protectedRoute } = require("../../middlewares/auth");
 
 router.get("/getAcceptanceProfiles/:type", protectedRoute, getAcceptanceData);
+router.get("/activityCounts", protectedRoute, getActivityCounts);
 router.get("/getjustJoined", protectedRoute, getJustJoined);
-router.get("/visitProfile/:id", protectedRoute, visitProfile);
 router.get("/shortlist/:id", protectedRoute, shortListProfile);
 router.get("/blockProfile/:id", protectedRoute, blockProfile);
 router.get("/unshortlist/:id", protectedRoute, unShortListProfile);
@@ -51,7 +49,6 @@ router.get("/getProfileVisitors", protectedRoute, getProfileVisitors);
 router.get("/getMyBlockedProfiles", protectedRoute, getMyBlockedProfiles);
 router.get("/getMyUnlockedProfiles", protectedRoute, getMyUnlockedProfiles);
 router.get("/verifyPayment/:orderID", protectedRoute, verifyPayment);
-router.get("/getDetailView/:target_id", protectedRoute, getDetailView);
 router.get("/getDetailView1/:target_id", protectedRoute, getDetailView1);
 router.get("/unblockProfile/:id", protectedRoute, unblockProfile);
 router.get("/unlockProfile/:target_id", protectedRoute, unlockProfile);
@@ -64,6 +61,5 @@ router.post("/submitReview", protectedRoute, submitReview);
 router.get("/getSliderPics/:name", getSliderPics);
 router.get("/getMyInterestedProfiles",protectedRoute, getMyInterestedProfiles);
 router.post("/updateNotificationCount",protectedRoute, updateNotificationCount);
-router.post("/updateName", updateName);
 
 module.exports = router;

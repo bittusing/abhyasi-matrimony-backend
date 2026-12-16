@@ -30,5 +30,7 @@ const lifestyleSchema = new mongoose.Schema({
 
 });
 
+// Fields that queries search by
+lifestyleSchema.index({ clientID: 1 });
 const User = mongoose.model('LifeStyle', lifestyleSchema);
 module.exports = User;

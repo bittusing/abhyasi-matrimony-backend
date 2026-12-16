@@ -43,6 +43,7 @@ const chatSchema = new mongoose.Schema({
 // Index for faster queries
 chatSchema.index({ sender_id: 1, receiver_id: 1, createdAt: -1 });
 chatSchema.index({ receiver_id: 1, isRead: 1 });
+chatSchema.index({ receiver_id: 1, createdAt: -1 });
 
 const Chat = mongoose.model("chats", chatSchema);
 module.exports = Chat;

@@ -1,10 +1,6 @@
-const generateOtp = () => {
-  const min = 100000; // Minimum 6-digit number
-  const max = 999999; // Maximum 6-digit number
+const crypto = require("crypto");
 
-  const randomNumber = Math.floor(Math.random() * (max - min + 1)) + min;
-  //console.log("==",process.env.IS_PROD)
-  return randomNumber;
-  // return process.env.IS_PROD=="TRUE"?randomNumber : 589987;
-};
+/** A 6-digit code from the system's secure random source. */
+const generateOtp = () => crypto.randomInt(100000, 1000000);
+
 module.exports = { generateOtp };
