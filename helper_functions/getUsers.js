@@ -4,27 +4,35 @@ const interestSchema = require("../schemas/interest.schema");
 const notificationSchema = require("../schemas/notification.schema");
 const membershipService = require("../services/membership/membershipService");
 const { addLabels, displayName } = require("./profileLabels");
+const { photosFor } = require("./photoAccess");
 const _ = require("lodash");
 
 const CARD_DETAILS = "-_id clientID dob cast height city state country income gender occupation education.qualification maritalStatus managedBy";
-const CARD_ACCOUNT = "name heartsId profilePic.id profilePic.s3Link profilePic.primary isVerified kycStatus memberShipExpiryDate planBenefits.flags.goldBadge lastActiveAt createdAt";
+const CARD_ACCOUNT = "name heartsId profilePic.id profilePic.s3Link profilePic.primary isVerified kycStatus memberShipExpiryDate planBenefits.flags.goldBadge lastActiveAt createdAt photoPrivacy spotlightUntil";
 
 const setOf = (ids) => new Set((ids || []).map(String));
 
 /** What the signed-in member has done so far. Decides who they see and how each card looks. */
 async function getViewer(userId) {
-  const [user, sent, declined] = await Promise.all([
+  const [user, sent, received, sharedBy] = await Promise.all([
     userSchema.findById(userId).select("blockList ignoreList shortlistedProfiles memberShipExpiryDate").lean(),
-    interestSchema.find({ requester_id: userId }).select("-_id receiver_id status").lean(),
-    interestSchema.find({ receiver_id: userId, status: "reject" }).select("-_id requester_id").lean(),
+    interestSchema.find({ requester_id: userId }).select("-_id receiver_id status isSuper").lean(),
+    interestSchema.find({ receiver_id: userId }).select("-_id requester_id status isSuper").lean(),
+    userSchema.distinct("_id", { contactSharedWith: String(userId) }),
   ]);
+  const accepted = sent.filter(({ status }) => status === "accept").map(({ receiver_id }) => receiver_id);
   return {
     id: String(userId),
     blocked: setOf(user?.blockList),
     ignored: setOf(user?.ignoreList),
     shortlisted: setOf(user?.shortlistedProfiles),
     sentInterests: new Map(sent.map(({ receiver_id, status }) => [String(receiver_id), status])),
-    declined: setOf(declined.map(({ requester_id }) => requester_id)),
+    superSent: setOf(sent.filter(({ isSuper }) => isSuper).map(({ receiver_id }) => receiver_id)),
+    superReceived: setOf(received.filter(({ isSuper, status }) => isSuper && status === "new").map(({ requester_id }) => requester_id)),
+    declined: setOf(received.filter(({ status }) => status === "reject").map(({ requester_id }) => requester_id)),
+    // Members whose photos the viewer may see even when they are private
+    photosFrom: setOf([...received.map(({ requester_id }) => requester_id), ...accepted, ...sharedBy]),
+    contactSharedBy: setOf(sharedBy),
     isMembershipActive: membershipService.isActive(user),
   };
 }
@@ -48,13 +56,16 @@ async function getCards(ids, viewer) {
       ...item,
       heartsId: account.heartsId,
       displayName: displayName(account.name),
-      profilePic: account.profilePic || [],
+      ...photosFor(account, viewer),
       lastActiveAt: account.lastActiveAt,
       joinedAt: account.createdAt,
       isPaid: membershipService.isActive(account),
       isVerified: account.kycStatus === "verified",
       goldBadge: membershipService.hasBenefit(account, "goldBadge"),
+      isSpotlight: new Date(account.spotlightUntil || 0) > new Date(),
       sentInterest: viewer.sentInterests.get(id) || null,
+      isSuperSent: viewer.superSent.has(id),
+      isSuperReceived: viewer.superReceived.has(id),
       isIgnored: viewer.ignored.has(id),
       isShortlisted: viewer.shortlisted.has(id),
       isMembershipActive: viewer.isMembershipActive, // the viewer's plan

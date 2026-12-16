@@ -8,8 +8,8 @@
  */
 const FEATURES = [
   { key: "contactViews", type: "count", label: "Contact views", description: "See the phone number and email of profiles you like", ready: true },
-  { key: "superInterests", type: "count", label: "Super Interests", description: "Stand out when you send an interest", ready: false },
-  { key: "spotlights", type: "count", label: "Spotlight", description: "Be shown to more matches for 24 hours", ready: false },
+  { key: "superInterests", type: "count", label: "Super Interests", description: "Your interest is shown first, with a special badge", ready: true },
+  { key: "spotlights", type: "count", label: "Spotlights", description: "Be shown first to your matches for 24 hours", ready: true },
   { key: "kundliMatches", type: "count", label: "Kundli Milan", description: "Check kundli compatibility with a profile", ready: false },
   { key: "maskedCalls", type: "count", label: "Masked calls", description: "Call through a virtual number", ready: false },
   { key: "chat", type: "flag", label: "Unlimited chat", description: "Start a conversation with any member", ready: true },
@@ -18,8 +18,8 @@ const FEATURES = [
   { key: "reminders", type: "flag", label: "Unlimited reminders", description: "Remind members about your interest", ready: false },
   { key: "photoAlbum", type: "flag", label: "Photo album access", description: "View full photo albums", ready: false },
   { key: "privacyFilters", type: "flag", label: "Advanced privacy filters", description: "Choose who can see and contact you", ready: false },
-  { key: "contactSharing", type: "flag", label: "Contact sharing", description: "Share your contact details with a member", ready: false },
-  { key: "topProfiles", type: "flag", label: "Top profiles", description: "Access to top profiles", ready: false },
+  { key: "contactSharing", type: "flag", label: "Contact sharing", description: "Share your own phone number and email with a member", ready: true },
+  { key: "topProfiles", type: "flag", label: "Top profiles", description: "The 50 best verified profiles for you", ready: true },
 ];
 
 const COUNT_KEYS = FEATURES.filter((f) => f.type === "count").map((f) => f.key);

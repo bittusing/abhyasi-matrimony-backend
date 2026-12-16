@@ -6,6 +6,7 @@ const interestSchema = require("../../schemas/interest.schema");
 const personalDetailsSchema = require("../../schemas/personalDetails.schema");
 const membershipService = require("../membership/membershipService");
 const { getLookupMaps, placeLabels } = require("../../helper_functions/lookups");
+const { photosFor } = require("../../helper_functions/photoAccess");
 const { displayName } = require("../../helper_functions/profileLabels");
 
 const YES_NO = { Y: "Yes", N: "No" };
@@ -45,21 +46,21 @@ function compare(me, them, myLifestyle, theirLifestyle, label) {
 
 /**
  * The full profile of one member as another member sees it, and a record of the visit.
- * Contact details are only included after the viewer has unlocked them.
+ * Contact details are only included after the viewer has unlocked them or the member has shared them.
  */
 async function getProfileDetail(viewerId, targetId) {
   if (!mongoose.isValidObjectId(targetId)) throw new Error("This profile was not found.");
   const own = String(viewerId) === String(targetId);
   const [target, viewer, family, lifestyle, them, me, myLifestyle, sentInterest, receivedInterest, lookup] = await Promise.all([
     userSchema.findById(targetId).select("-password -visitors -shortlistedProfiles -ignoreList -unlockedProfiles -kycData").lean(),
-    userSchema.findById(viewerId).select("shortlistedProfiles ignoreList blockList unlockedProfiles memberShipExpiryDate").lean(),
+    userSchema.findById(viewerId).select("shortlistedProfiles ignoreList blockList unlockedProfiles contactSharedWith memberShipExpiryDate planBenefits.flags").lean(),
     familySchema.findOne({ clientID: targetId }).lean(),
     lifestyleSchema.findOne({ clientID: targetId }).lean(),
     personalDetailsSchema.findOne({ clientID: targetId }).lean(),
     personalDetailsSchema.findOne({ clientID: viewerId }).lean(),
     lifestyleSchema.findOne({ clientID: viewerId }).lean(),
-    interestSchema.findOne({ requester_id: viewerId, receiver_id: targetId }).select("status").lean(),
-    interestSchema.findOne({ requester_id: targetId, receiver_id: viewerId }).select("status").lean(),
+    interestSchema.findOne({ requester_id: viewerId, receiver_id: targetId }).select("status isSuper").lean(),
+    interestSchema.findOne({ requester_id: targetId, receiver_id: viewerId }).select("status isSuper").lean(),
     getLookupMaps(),
   ]);
   if (!target) throw new Error("This profile is no longer available.");
@@ -77,7 +78,9 @@ async function getProfileDetail(viewerId, targetId) {
   const all = (name, values) => (values || []).map((value) => show(name, value)).join(", ");
   const yesNo = (value) => YES_NO[value] || NOT_FILLED;
   const incomeList = place.country && place.country !== "Ind_101" && lookup.usdIncome ? "usdIncome" : "income";
-  const isUnlocked = own || includes(viewer?.unlockedProfiles, targetId);
+  const contactSharedWithMe = !own && includes(target.contactSharedWith, viewerId);
+  const isUnlocked = own || contactSharedWithMe || includes(viewer?.unlockedProfiles, targetId);
+  const seesPhotos = receivedInterest || sentInterest?.status === "accept" || contactSharedWithMe;
   const contact = (value) => (isUnlocked ? value : "");
 
   const basic = {
@@ -108,9 +111,15 @@ async function getProfileDetail(viewerId, targetId) {
       receivedInterest: receivedInterest?.status || null,
       isIgnored: includes(viewer?.ignoreList, targetId),
       isBlocked: includes(viewer?.blockList, targetId),
-      profilePic: target.profilePic,
+      isSuperSent: Boolean(sentInterest?.isSuper),
+      isSuperReceived: Boolean(receivedInterest?.isSuper),
+      ...photosFor(target, { id: String(viewerId), photosFrom: new Set(seesPhotos ? [String(targetId)] : []) }),
       clientID: target._id,
       isUnlocked,
+      contactSharedWithMe,
+      contactSharedByMe: includes(viewer?.contactSharedWith, targetId),
+      canShareContact: membershipService.hasBenefit(viewer, "contactSharing"),
+      isSpotlight: new Date(target.spotlightUntil || 0) > new Date(),
       isMembershipActive: membershipService.isActive(viewer),
       isVerified: target.kycStatus === "verified",
       goldBadge: membershipService.hasBenefit(target, "goldBadge"),

@@ -28,10 +28,22 @@ const {
   getMyMembershipDetails,
   getMyInterestedProfiles,
   updateNotificationCount,
-  getActivityCounts
+  getActivityCounts,
+  getMatches,
+  getMatchFilters,
+  getContactsSharedWithMe,
+  getContactsSharedByMe,
+  shareContact,
+  startSpotlight,
 } = require("./dashboard.controller");
 const { protectedRoute } = require("../../middlewares/auth");
 
+router.post("/matches", protectedRoute, getMatches);
+router.post("/matchFilters", protectedRoute, getMatchFilters);
+router.get("/contactsSharedWithMe", protectedRoute, getContactsSharedWithMe);
+router.get("/contactsSharedByMe", protectedRoute, getContactsSharedByMe);
+router.post("/shareContact", protectedRoute, shareContact);
+router.post("/spotlight", protectedRoute, startSpotlight);
 router.get("/getAcceptanceProfiles/:type", protectedRoute, getAcceptanceData);
 router.get("/activityCounts", protectedRoute, getActivityCounts);
 router.get("/getjustJoined", protectedRoute, getJustJoined);

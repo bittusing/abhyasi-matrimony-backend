@@ -1,25 +1,20 @@
 const crypto = require("crypto");
 const userSchema = require("../../schemas/user.schema");
 const personalDetailsSchema = require("../../schemas/personalDetails.schema");
+const partnerPreferenceSchema = require("../../schemas/partnerPreference.schema");
 const membershipService = require("../membership/membershipService");
 const { getViewer, getCards } = require("../../helper_functions/getUsers");
 const { getLookupMaps, getStateMap, getCityMap } = require("../../helper_functions/lookups");
-const { displayName } = require("../../helper_functions/profileLabels");
-const { generateDOB } = require("../../helper_functions/dateHelper");
+const { addLabels, displayName } = require("../../helper_functions/profileLabels");
+const { getFacts } = require("./memberFacts");
+const { FILTERS, isChosen, passes, cleanFilters, tester, describeFilters, describeChips, castGroupsOf, hasPhoto, within } = require("./matchFilters");
 
 const DAY = 24 * 60 * 60 * 1000;
+const TOP_COUNT = 50;
 const MARRIED_BEFORE = ["ann", "sep", "wid", "div", "pend"];
-const within = (date, days) => Boolean(date) && Date.now() - new Date(date).getTime() < days * DAY;
 
-/** The quick filters above the list of matches */
-const QUICK_FILTERS = {
-  active: (c) => within(c.account.lastActiveAt, 1),
-  verified: (c) => c.account.kycStatus === "verified",
-  new: (c) => within(c.account.createdAt, 7),
-  paid: (c) => membershipService.isActive(c.account),
-  self: (c) => c.details.managedBy === "self" || c.managedBy?.toLowerCase() === "self",
-  shortlisted: (c, viewer) => viewer.shortlisted.has(c.id),
-};
+/** The lists on the Matches page. `search` is the search page of older apps: it also shows members who got an interest. */
+const LISTS = { all: {}, daily: { wishes: true }, new: { joinedWithin: 30 }, top: { wishes: true, top: true }, search: { showSent: true } };
 
 // A list keeps its order while somebody scrolls through it: page 1 works it out, later pages read it from here.
 const LIST_TTL = 10 * 60 * 1000;
@@ -37,7 +32,8 @@ const recall = (key) => {
 };
 
 /** A stable number per member, viewer and day: a fresh order every day, without jumping around while scrolling. */
-const dailyRank = (viewerId, day) => {
+const dailyRank = (viewerId) => {
+  const day = Math.floor(Date.now() / DAY);
   const seed = parseInt(crypto.createHash("md5").update(`${viewerId}${day}`).digest("hex").slice(0, 8), 16);
   return (id) => {
     let hash = seed;
@@ -46,52 +42,37 @@ const dailyRank = (viewerId, day) => {
   };
 };
 
-/** Opposite gender, and never-married members only see never-married members. */
-async function baseQuery(userId) {
-  const own = await personalDetailsSchema.findOne({ clientID: userId }).select("gender maritalStatus").lean();
-  if (!own) throw new Error("Personal details not found. Please complete your profile first.");
-  return {
-    gender: own.gender === "M" ? "F" : "M",
-    maritalStatus: own.maritalStatus === "nvm" ? "nvm" : { $in: MARRIED_BEFORE },
-  };
-}
-
-const listOf = (value) => (Array.isArray(value) ? value : value === undefined || value === null || value === "" ? [] : [value]).filter((each) => ["string", "number"].includes(typeof each) && each !== "").map(String);
-const numberOr = (value, fallback) => (Number.isFinite(Number(value)) && value !== "" && value !== null ? Number(value) : fallback);
-const rangeOf = (range) => Boolean(range?.min || range?.max);
-
-/** Turns search filters or a saved partner preference into conditions on personal details. */
-function conditions(filters = {}) {
-  const query = {};
-  const anyOf = (field, value) => {
-    const values = listOf(value);
-    if (values.length) query[field] = { $in: values };
-  };
-  for (const field of ["religion", "country", "state", "city", "motherTongue", "maritalStatus", "cast", "horoscope", "occupation", "manglik", "residentialStatus", "employed_in"]) anyOf(field, filters[field]);
-  anyOf("education.qualification", filters.education);
-  if (rangeOf(filters.age)) query.dob = { $gt: generateDOB(numberOr(filters.age.max, 80) + 1), $lte: generateDOB(numberOr(filters.age.min, 18)) };
-  if (rangeOf(filters.height)) query.height = { $lte: numberOr(filters.height.max, 84), $gte: numberOr(filters.height.min, 48) };
-  if (rangeOf(filters.income)) query.income = { $lte: numberOr(filters.income.max, 14), $gte: numberOr(filters.income.min, 0) };
-  return query;
+/** The viewer with everything the filters compare members with. */
+async function getSeeker(userId) {
+  const [viewer, details, castGroups] = await Promise.all([
+    getViewer(userId),
+    personalDetailsSchema.findOne({ clientID: userId }).select("-_id gender maritalStatus country state city cast").lean(),
+    castGroupsOf(),
+  ]);
+  if (!details) throw new Error("Personal details not found. Please complete your profile first.");
+  await addLabels([details]);
+  return { ...viewer, details, castGroups };
 }
 
 /** Keeps the members whose short name, ID or details contain every word. */
-async function matchingWords(candidates, words) {
+async function matchingWords(members, q) {
+  const words = String(q || "").toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6);
+  if (!words.length) return members;
   const lookup = await getLookupMaps();
   const places = new Map();
-  for (const { details } of candidates) {
-    if (details.state && !places.has(details.state)) places.set(details.state, await getCityMap(details.state));
-    if (details.country && !places.has(details.country)) places.set(details.country, await getStateMap(details.country));
+  for (const { state, country } of members) {
+    if (state && !places.has(state)) places.set(state, await getCityMap(state));
+    if (country && !places.has(country)) places.set(country, await getStateMap(country));
   }
-  return candidates.filter(({ account, details }) => {
+  return members.filter((member) => {
     const haystack = [
-      displayName(account.name),
-      `abh-${account.heartsId}`,
-      places.get(details.state)?.get(String(details.city)),
-      places.get(details.country)?.get(String(details.state)),
-      lookup.casts?.get(String(details.cast)),
-      lookup.occupation?.get(String(details.occupation)),
-      lookup.qualification?.get(String(details.education?.qualification)),
+      displayName(member.name),
+      `abh-${member.heartsId}`,
+      places.get(member.state)?.get(String(member.city)),
+      places.get(member.country)?.get(String(member.state)),
+      lookup.casts?.get(String(member.cast)),
+      lookup.occupation?.get(String(member.occupation)),
+      lookup.qualification?.get(String(member.education)),
     ]
       .filter(Boolean)
       .join(" ")
@@ -100,67 +81,110 @@ async function matchingWords(candidates, words) {
   });
 }
 
-async function buildList(query, viewer, { q, quick, hideSent, joinedWithin, newestFirst }) {
-  const hidden = [...viewer.blocked, ...viewer.ignored, ...viewer.declined, ...(hideSent ? viewer.sentInterests.keys() : []), viewer.id];
-  const words = String(q || "").toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6);
-  const fields = `-_id clientID managedBy${words.length ? " city state country cast occupation education.qualification" : ""}`;
-  const details = await personalDetailsSchema.find(query).select(fields).lean();
-  const skip = new Set(hidden);
-  const detailsOf = new Map();
-  for (const item of details) if (!skip.has(String(item.clientID))) detailsOf.set(String(item.clientID), item);
-  if (!detailsOf.size) return [];
+/**
+ * The best profiles for this member: checked identity and a photo they may see, then the closest to their
+ * partner preference, the most complete, the most active and the most visited.
+ */
+function pickTop(members, wishes, viewer) {
+  const active = FILTERS.filter((filter) => isChosen(filter, wishes));
+  const score = (member) => {
+    const fit = active.length ? active.filter((filter) => passes(filter, member, wishes, viewer)).length / active.length : 1;
+    const recent = within(member.lastActiveAt, 3) ? 1 : within(member.lastActiveAt, 14) ? 0.6 : within(member.lastActiveAt, 45) ? 0.2 : 0;
+    return 5 * fit + 2 * member.completeness + 2 * recent + Math.min(1, Math.log10(1 + member.visitors) / 3);
+  };
+  return members
+    .filter((member) => member.kycStatus === "verified" && hasPhoto(member, viewer))
+    .map((member) => ({ member, score: score(member) }))
+    .sort((a, b) => b.score - a.score || (a.member.id < b.member.id ? -1 : 1))
+    .slice(0, TOP_COUNT)
+    .map(({ member }) => member);
+}
 
-  const accounts = await userSchema
-    .find({
-      _id: { $in: [...detailsOf.values()].map(({ clientID }) => clientID) },
-      isVerified: true,
-      blockList: { $ne: viewer.id },
-      ...(joinedWithin ? { createdAt: { $gte: new Date(Date.now() - joinedWithin * DAY) } } : {}),
-    })
-    .select(`createdAt lastActiveAt kycStatus memberShipExpiryDate profilePic.id${words.length ? " name heartsId" : ""}`)
-    .lean();
+/** Everybody a list could show to this member before the filters are applied. */
+async function getCandidates(viewer, name, q, filters) {
+  const { wishes: usesWishes, joinedWithin, top, showSent } = LISTS[name];
+  const [facts, blockedBy, viewed, preference] = await Promise.all([
+    getFacts(viewer.details.gender === "M" ? "F" : "M"),
+    userSchema.distinct("_id", { blockList: viewer.id }),
+    userSchema.distinct("_id", { visitors: viewer.id }),
+    usesWishes ? partnerPreferenceSchema.findOne({ clientID: viewer.id }).lean() : null,
+  ]);
+  viewer.viewed = new Set(viewed.map(String));
 
-  const { managedBy } = await getLookupMaps();
-  let candidates = accounts.map((account) => {
-    const id = String(account._id);
-    const own = detailsOf.get(id);
-    return { id, account, details: own, managedBy: managedBy?.get(String(own.managedBy)) };
-  });
-  for (const name of quick) candidates = candidates.filter((candidate) => QUICK_FILTERS[name](candidate, viewer));
-  if (words.length) candidates = await matchingWords(candidates, words);
+  const wishes = cleanFilters(preference);
+  // Daily recommendations leave the age out: many members never changed the age they started with.
+  if (!top) delete wishes.age;
 
-  if (newestFirst) return candidates.sort((a, b) => b.account.createdAt - a.account.createdAt).map(({ id }) => id);
+  const hidden = new Set([viewer.id, ...viewer.blocked, ...viewer.ignored, ...viewer.declined, ...blockedBy.map(String), ...(showSent ? [] : viewer.sentInterests.keys())]);
+  // Members who were never married only see the same, the others see each other, unless somebody chooses otherwise.
+  const usual = viewer.details.maritalStatus === "nvm" ? ["nvm"] : MARRIED_BEFORE;
+  const usualOnly = !filters.maritalStatus && !wishes.maritalStatus;
+  const fitsWishes = top ? (member) => !wishes.maritalStatus || wishes.maritalStatus.includes(member.maritalStatus) : tester(wishes, viewer);
 
-  // Members with a photo first, then those who were here recently, then a daily mix.
-  const rank = dailyRank(viewer.id, Math.floor(Date.now() / DAY));
-  const score = ({ account }) => (account.profilePic?.length ? 4 : 0) + (within(account.lastActiveAt, 3) ? 2 : within(account.lastActiveAt, 14) ? 1 : 0);
-  return candidates
-    .map((candidate) => ({ id: candidate.id, score: score(candidate), rank: rank(candidate.id) }))
+  let members = facts.filter((member) => !hidden.has(member.id) && (!joinedWithin || within(member.createdAt, joinedWithin)) && fitsWishes(member));
+  const isUsual = (member) => usual.includes(member.maritalStatus);
+  if (top) members = pickTop(members.filter((member) => wishes.maritalStatus || isUsual(member)), wishes, viewer);
+  members = await matchingWords(members, q);
+  return { members, shown: usualOnly && !top ? members.filter(isUsual) : members };
+}
+
+function sortMembers(members, name, viewer) {
+  if (name === "top") return members; // already the best first
+  if (name === "new") return [...members].sort((a, b) => b.createdAt - a.createdAt);
+  // Spotlight first, then members with a photo, then those who were here recently, then a daily mix.
+  const rank = dailyRank(viewer.id);
+  const now = new Date();
+  const score = (member) => (new Date(member.spotlightUntil || 0) > now ? 8 : 0) + (hasPhoto(member, viewer) ? 4 : 0) + (within(member.lastActiveAt, 3) ? 2 : within(member.lastActiveAt, 14) ? 1 : 0);
+  return members
+    .map((member) => ({ member, score: score(member), rank: rank(member.id) }))
     .sort((a, b) => b.score - a.score || a.rank - b.rank)
-    .map(({ id }) => id);
+    .map(({ member }) => member);
+}
+
+const listName = (name) => (Object.hasOwn(LISTS, name || "") ? name : "all");
+
+/** Top profiles are part of a plan. */
+async function checkAccess(userId, name) {
+  if (name !== "top") return;
+  const user = await userSchema.findById(userId).select("memberShipExpiryDate planBenefits.flags").lean();
+  if (!membershipService.hasBenefit(user, "topProfiles")) throw Object.assign(new Error("Choose a plan to see the top profiles picked for you."), { upgradeRequired: true });
 }
 
 /**
  * One page of matches.
  * Without a `page` (older app versions) the first 200 are returned at once.
  */
-async function findMatches(userId, name, query, { page, limit, q, filter, ...options } = {}) {
+async function findMatches(userId, list, { page, limit, q, filters: given } = {}) {
+  const name = listName(list);
+  await checkAccess(userId, name);
   const paged = page !== undefined;
   const number = Math.max(1, parseInt(page, 10) || 1);
   const size = paged ? Math.min(50, Math.max(1, parseInt(limit, 10) || 20)) : 200;
-  const quick = [...new Set(listOf(typeof filter === "string" ? filter.split(",") : filter))].filter((each) => Object.hasOwn(QUICK_FILTERS, each)).sort();
+  const filters = cleanFilters(given);
 
-  const viewer = await getViewer(userId);
-  const key = JSON.stringify([viewer.id, name, query, String(q || "").toLowerCase(), quick]);
+  const viewer = await getSeeker(userId);
+  const key = JSON.stringify([viewer.id, name, filters, String(q || "").toLowerCase()]);
   let ids = number > 1 ? recall(key) : null;
   if (!ids) {
-    ids = await buildList(query, viewer, { q, quick, hideSent: true, ...options });
+    const { shown } = await getCandidates(viewer, name, q, filters);
+    ids = sortMembers(shown.filter(tester(filters, viewer)), name, viewer).map(({ id }) => id);
     remember(key, ids);
   }
   const start = (number - 1) * size;
   // Whoever was ignored or blocked since page 1 is left out here, so that nobody is skipped or shown twice.
   const shown = ids.slice(start, start + size).filter((id) => !viewer.ignored.has(id) && !viewer.blocked.has(id) && !viewer.declined.has(id));
-  return { filteredProfiles: await getCards(shown, viewer), total: ids.length, page: number, hasMore: start + size < ids.length };
+  return { filteredProfiles: await getCards(shown, viewer), total: ids.length, page: number, hasMore: start + size < ids.length, ...(number === 1 && paged ? { chips: describeChips(viewer) } : {}) };
 }
 
-module.exports = { findMatches, baseQuery, conditions };
+/** The options of "Refine Matches" for one list, with the number of members behind each. */
+async function getMatchFilters(userId, list, { q, filters: given } = {}) {
+  const name = listName(list);
+  await checkAccess(userId, name);
+  const filters = cleanFilters(given);
+  const viewer = await getSeeker(userId);
+  const { members, shown } = await getCandidates(viewer, name, q, filters);
+  const result = await describeFilters(shown, filters, viewer, shown === members ? undefined : members);
+  return { ...result, filters };
+}
+
+module.exports = { findMatches, getMatchFilters };

@@ -12,12 +12,15 @@ const s3uploadHelper = require("../../helper_functions/s3Helper");
 const notificationService = require("../../helper_functions/notification");
 const paymentService = require("../../services/payment/paymentService");
 const membershipService = require("../../services/membership/membershipService");
-const { findMatches, baseQuery, conditions } = require("../../services/members/matchService");
+const { findMatches, getMatchFilters } = require("../../services/members/matchService");
+const { startSpotlight, shareContact } = require("../../services/members/connectService");
+const { openPhotos } = require("../../helper_functions/photoAccess");
 const { getActivityList, getActivityCounts } = require("../../services/members/activityService");
 const { getProfileDetail, recordVisit } = require("../../services/members/profileDetailService");
 
-const PAGING = ["page", "limit", "q", "filter"];
-const SEARCH_FIELDS = ["religion", "country", "state", "city", "motherTongue", "maritalStatus", "age", "height", "income"];
+const PAGING = ["page", "limit", "q"];
+/** Older apps send their quick filters as ?filter=active,verified */
+const quickFilters = (filter) => (typeof filter === "string" && filter ? { smart: filter.split(",") } : {});
 
 const ok = (res, message, data) => res.send({ code: "CH200", status: "success", message, ...data });
 /** Runs a handler and answers with the error's message when it throws. */
@@ -25,6 +28,7 @@ const handle = (handler) => async (req, res) => {
   try {
     await handler(req, res);
   } catch (error) {
+    if (error.upgradeRequired) return res.status(403).send({ code: "CH403", status: "failed", err: { msg: error.message, upgradeRequired: true } });
     console.error(`${req.method} ${req.baseUrl}${req.route?.path}:`, error.message);
     res.status(400).send({ code: "CH400", status: "failed", err: error.message || "Something went wrong. Please try again." });
   }
@@ -48,16 +52,14 @@ const changeList = (operator, field, message) =>
 
 module.exports = {
   // ---- Matches ----
-  getAllProfiles: handle(async (req, res) => ok(res, "Profiles fetched successfully.", await findMatches(req.userId, "all", await baseQuery(req.userId), _.pick(req.query, PAGING)))),
+  /** One page of a list. `list` is all, daily, new or top; `filters` are the choices made in "Refine Matches". */
+  getMatches: handle(async (req, res) => ok(res, "Profiles fetched successfully.", await findMatches(req.userId, req.body.list, { ..._.pick(req.body, PAGING), filters: req.body.filters }))),
+  getMatchFilters: handle(async (req, res) => ok(res, "Filters fetched successfully.", await getMatchFilters(req.userId, req.body.list, _.pick(req.body, ["q", "filters"])))),
 
-  getJustJoined: handle(async (req, res) =>
-    ok(res, "User fetched successfully.", await findMatches(req.userId, "new", await baseQuery(req.userId), { ..._.pick(req.query, PAGING), joinedWithin: 30, newestFirst: true }))
-  ),
-
-  searchProfile: handle(async (req, res) => {
-    const query = { ...(await baseQuery(req.userId)), ...conditions(_.pick(req.body, SEARCH_FIELDS)) };
-    return ok(res, "Profiles fetched successfully.", await findMatches(req.userId, "search", query, { ..._.pick({ ...req.body, ...req.query }, PAGING), hideSent: false }));
-  }),
+  // These three are used by older apps.
+  getAllProfiles: handle(async (req, res) => ok(res, "Profiles fetched successfully.", await findMatches(req.userId, "all", { ..._.pick(req.query, PAGING), filters: quickFilters(req.query.filter) }))),
+  getJustJoined: handle(async (req, res) => ok(res, "User fetched successfully.", await findMatches(req.userId, "new", { ..._.pick(req.query, PAGING), filters: quickFilters(req.query.filter) }))),
+  searchProfile: handle(async (req, res) => ok(res, "Profiles fetched successfully.", await findMatches(req.userId, "search", { ..._.pick({ ...req.body, ...req.query }, PAGING), filters: req.body }))),
 
   getDetailView1: handle(async (req, res) => {
     const targetId = req.params.target_id;
@@ -82,6 +84,8 @@ module.exports = {
   getUsersWhoHaveDeclinedMe: activityList("theyDeclined"),
   getMyUnlockedProfiles: activityList("unlockedProfiles"),
   getMyBlockedProfiles: activityList("blocked"),
+  getContactsSharedWithMe: activityList("contactSharedWithMe"),
+  getContactsSharedByMe: activityList("contactSharedByMe"),
   getMyShortListedProfiles: activityList("shortlisted", "shortlistedProfilesData"),
   getAllIgnoredProfiles: activityList("ignored", "ignoreListData"),
 
@@ -116,13 +120,17 @@ module.exports = {
   unShortListProfile: changeList("$pull", "shortlistedProfiles", "Profile unshortlisted successfully."),
   ignoreProfile: changeList("$addToSet", "ignoreList", "User ignored successfully."),
   unIgnoreProfile: changeList("$pull", "ignoreList", "Profile un-ignored successfully."),
-  blockProfile: changeList("$addToSet", "blockList", "User blocked successfully."),
+  blockProfile: handle(async (req, res) => {
+    await shareContact(req.userId, req.params.id, false); // a blocked member loses the shared contact
+    return changeList("$addToSet", "blockList", "User blocked successfully.")(req, res);
+  }),
   unblockProfile: changeList("$pull", "blockList", "Profile unblocked successfully."),
 
   unlockProfile: handle(async (req, res) => {
     const targetId = req.params.target_id;
-    const target = mongoose.isValidObjectId(targetId) && (await userSchema.findOne({ _id: targetId, isVerified: true, blockList: { $ne: String(req.userId) } }).select("_id").lean());
+    const target = mongoose.isValidObjectId(targetId) && (await userSchema.findOne({ _id: targetId, isVerified: true, blockList: { $ne: String(req.userId) } }).select("_id contactSharedWith").lean());
     if (!target) throw new Error("This profile is not available.");
+    if (target.contactSharedWith?.includes(String(req.userId))) return ok(res, "This member has shared their contact with you.");
     const updated = await membershipService.spend(req.userId, "contactViews", {
       match: { unlockedProfiles: { $ne: targetId } },
       update: { $addToSet: { unlockedProfiles: targetId } },
@@ -141,6 +149,18 @@ module.exports = {
     });
   }),
 
+  /** Shares the member's own phone number and email with another member, or takes that back. */
+  shareContact: handle(async (req, res) => {
+    const share = req.body.share !== false;
+    await shareContact(req.userId, req.body.targetId, share);
+    return ok(res, share ? "Your contact details are shared with this member." : "Your contact details are no longer shared.", { shared: share });
+  }),
+
+  startSpotlight: handle(async (req, res) => {
+    const { spotlightUntil, left } = await startSpotlight(req.userId);
+    return ok(res, "You are in the spotlight for 24 hours.", { spotlightUntil, spotlightsLeft: left });
+  }),
+
   getMyProfileView: async (req, res) => {
     try {
       let requester_id = req.userId;
@@ -156,7 +176,8 @@ module.exports = {
           "state": currentUserPD?.state,
           "city": currentUserPD?.city,
           "heartsId": userData?.heartsId,
-          "profilePic": userData?.profilePic,
+          "profilePic": openPhotos(userData),
+          "photoPrivacy": userData?.photoPrivacy || "all",
           "clientID": userData?._id
         },
         "basic": {

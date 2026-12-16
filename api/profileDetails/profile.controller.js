@@ -3,6 +3,9 @@ const userSchema = require("../../schemas/user.schema");
 const { s3Upload, s3Delete } = require("../../helper_functions/s3Helper");
 const { preparePhoto, getPhoto } = require("../../helper_functions/photos");
 
+const { PRIVACY, isPrivate, plainId, openPhotos, isOpenLink } = require("../../helper_functions/photoAccess");
+const { clearFacts } = require("../../services/members/memberFacts");
+
 const MAX_PHOTOS = 20;
 const fail = (res, error, status = 400) => {
   console.error("Profile photos:", error.message);
@@ -26,7 +29,7 @@ module.exports = {
 
   uploadProfilePic: async (req, res) => {
     try {
-      const user = await userSchema.findById(req.userId).select("profilePic").lean();
+      const user = await userSchema.findById(req.userId).select("profilePic photoPrivacy").lean();
       if (!user) throw new Error("Profile not found for this ID");
       const photos = user.profilePic || [];
       // The first photo is always the main one. A new main photo replaces the old one.
@@ -39,7 +42,8 @@ module.exports = {
       if (replaced.length) await userSchema.updateOne({ _id: req.userId }, { $pull: { profilePic: { primary: true } } });
       await userSchema.updateOne({ _id: req.userId }, { $push: { profilePic: { s3Link: fileName, id, primary } } });
       for (const { s3Link } of replaced) s3Delete(s3Link, process.env.DP_BUCKET_NAME).catch((error) => console.error("Could not delete the old photo:", error.message));
-      return res.send({ code: "CH200", status: "success", fileName, id });
+      const [photo] = openPhotos({ ...user, profilePic: [{ id }] });
+      return res.send({ code: "CH200", status: "success", fileName, id: photo.id });
     } catch (error) {
       return fail(res, error);
     }
@@ -49,22 +53,37 @@ module.exports = {
   downloadProfilePic: async (req, res) => {
     try {
       const { userId, fileId } = req.params;
-      const user = mongoose.isValidObjectId(userId) && (await userSchema.findById(userId).select("-_id profilePic").lean());
-      const photo = user && user.profilePic?.find(({ id }) => id === fileId);
+      const user = mongoose.isValidObjectId(userId) && (await userSchema.findById(userId).select("profilePic photoPrivacy").lean());
+      const photo = user && user.profilePic?.find(({ id }) => id === plainId(fileId));
       if (!photo) return fail(res, new Error("No photo found for this ID."), 404);
+      if (!isOpenLink(user, fileId)) return fail(res, new Error("This photo is private."), 403);
       const { body, type } = await getPhoto(photo.s3Link, process.env.DP_BUCKET_NAME, req.query.w);
       // A new photo always gets a new address, so browsers may keep this one.
-      res.set({ "Content-Type": type, "Cache-Control": "private, max-age=2592000, immutable", "Content-Disposition": "inline" });
+      res.set({ "Content-Type": type, "Cache-Control": isPrivate(user) ? "private, max-age=86400" : "private, max-age=2592000, immutable", "Content-Disposition": "inline" });
       return res.send(body);
     } catch (error) {
       return fail(res, error, 404);
     }
   },
 
+  /** Who may see the member's photos */
+  updatePhotoPrivacy: async (req, res) => {
+    try {
+      const { photoPrivacy } = req.body;
+      if (typeof photoPrivacy !== "string" || !Object.hasOwn(PRIVACY, photoPrivacy)) throw new Error("Please choose who can see your photos.");
+      await userSchema.updateOne({ _id: req.userId }, { photoPrivacy });
+      clearFacts();
+      return res.send({ code: "CH200", status: "success", message: "Photo privacy saved.", photoPrivacy });
+    } catch (error) {
+      return fail(res, error);
+    }
+  },
+
   deleteProfilePic: async (req, res) => {
     try {
-      const user = await userSchema.findOneAndUpdate({ _id: req.userId }, { $pull: { profilePic: { id: req.params.id } } }).select("profilePic").lean();
-      const removed = user?.profilePic?.find(({ id }) => id === req.params.id);
+      const photoId = plainId(req.params.id);
+      const user = await userSchema.findOneAndUpdate({ _id: req.userId }, { $pull: { profilePic: { id: photoId } } }).select("profilePic").lean();
+      const removed = user?.profilePic?.find(({ id }) => id === photoId);
       if (!removed) throw new Error("This photo was already deleted.");
       // Another photo takes over when the main one is deleted.
       if (removed.primary) await userSchema.updateOne({ _id: req.userId, "profilePic.0": { $exists: true } }, { $set: { "profilePic.0.primary": true } });

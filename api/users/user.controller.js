@@ -1,5 +1,6 @@
 const argon = require("argon2");
 const userSchema = require("../../schemas/user.schema");
+const { openPhotos } = require("../../helper_functions/photoAccess");
 const personalDetailsSchema = require("../../schemas/personalDetails.schema");
 const versionSchema = require("../../schemas/app.version.schema");
 const otpSchema = require("../../schemas/otp.schema");
@@ -136,12 +137,12 @@ module.exports = {
     const [user, personal] = await Promise.all([
       userSchema
         .findById(req.userId)
-        .select("-password -role -fcmToken -visitors -shortlistedProfiles -ignoreList -blockList -unlockedProfiles -kycData -profilePic._id -__v")
+        .select("-password -role -fcmToken -visitors -shortlistedProfiles -ignoreList -blockList -unlockedProfiles -contactSharedWith -kycData -profilePic._id -__v")
         .lean(),
       personalDetailsSchema.findOne({ clientID: req.userId }).select("gender").lean(),
     ]);
     if (!user) throw new Error("User not found.");
-    return ok(res, { message: "User fetched successfully.", data: { ...user, gender: personal?.gender } });
+    return ok(res, { message: "User fetched successfully.", data: { ...user, profilePic: openPhotos(user), gender: personal?.gender } });
   }),
 
   updateLastActiveScreen: handle(async (req, res) => {

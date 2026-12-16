@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 const userSchema = require("../../schemas/user.schema");
 const personalDetailsSchema = require("../../schemas/personalDetails.schema");
 const membershipService = require("../membership/membershipService");
+const { openPhotos, primaryPhotoId } = require("../../helper_functions/photoAccess");
 const { addLabels } = require("../../helper_functions/profileLabels");
 
 const MEMBERS = { role: { $ne: "admin" } };
@@ -18,7 +19,7 @@ const STATUSES = {
   unverified: { isVerified: { $ne: true } },
 };
 const SORTS = { newest: { createdAt: -1 }, oldest: { createdAt: 1 }, active: { lastActiveAt: -1 }, name: { name: 1 } };
-const ROW = "name heartsId email phoneNumber countryCode isVerified kycStatus screenName createdAt lastActiveAt planName memberShipExpiryDate source profilePic.id profilePic.primary";
+const ROW = "name heartsId email phoneNumber countryCode isVerified kycStatus screenName createdAt lastActiveAt planName memberShipExpiryDate source profilePic.id profilePic.primary photoPrivacy";
 
 async function memberQuery({ status, q, gender, plan, kyc } = {}) {
   const query = { ...MEMBERS, ...(Object.hasOwn(STATUSES, status || "") ? STATUSES[status] : {}) };
@@ -45,8 +46,7 @@ async function withDetails(users) {
   const detailsOf = new Map(details.map((item) => [String(item.clientID), item]));
   return users.map(({ profilePic, ...user }) => {
     const { gender, dob, labels = {} } = detailsOf.get(String(user._id)) || {};
-    const photo = profilePic?.find((each) => each.primary) || profilePic?.[0];
-    return { ...user, gender, dob, labels, photoId: photo?.id || null, photoCount: profilePic?.length || 0, hasPlan: membershipService.isActive(user) };
+    return { ...user, gender, dob, labels, photoId: primaryPhotoId(openPhotos({ ...user, profilePic })), photoCount: profilePic?.length || 0, hasPlan: membershipService.isActive(user) };
   });
 }
 

@@ -18,7 +18,8 @@ const interestSchema = new mongoose.Schema({
   status: {
     type: String,
     required: true,
-  }
+  },
+  isSuper: Boolean, // a Super Interest is shown first to the member who gets it
 });
 
 interestSchema.index({ requester_id: 1, receiver_id: 1 });

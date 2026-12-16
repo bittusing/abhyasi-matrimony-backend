@@ -3,6 +3,8 @@ const chatSchema = require("../../schemas/chat.schema");
 const chatInitiationSchema = require("../../schemas/chatInitiation.schema");
 const userSchema = require("../../schemas/user.schema");
 const membershipService = require("../../services/membership/membershipService");
+const { getViewer } = require("../../helper_functions/getUsers");
+const { photosFor, primaryPhotoId } = require("../../helper_functions/photoAccess");
 const { displayName } = require("../../helper_functions/profileLabels");
 
 const MAX_LENGTH = 4000;
@@ -54,9 +56,8 @@ async function sendMessage(senderId, receiverId, message, messageType = "text") 
 }
 
 /** What a chat shows about the other member */
-function chatMember(user) {
-  const photo = user.profilePic?.find((pic) => pic.primary) || user.profilePic?.[0];
-  return { userName: displayName(user.name) || `ABH-${user.heartsId}`, photoId: photo?.id || null };
+function chatMember(user, viewer) {
+  return { userName: displayName(user.name) || `ABH-${user.heartsId}`, photoId: primaryPhotoId(photosFor(user, viewer).profilePic) };
 }
 
 async function getChatHistory(userId, otherUserId, page = 1, limit = 50) {
@@ -65,13 +66,14 @@ async function getChatHistory(userId, otherUserId, page = 1, limit = 50) {
   const current = Math.max(1, page || 1);
   const skip = (current - 1) * size;
   const query = between(userId, otherUserId);
-  const [messages, totalMessages, other] = await Promise.all([
+  const [messages, totalMessages, other, viewer] = await Promise.all([
     chatSchema.find(query).sort({ createdAt: -1 }).skip(skip).limit(size).lean(),
     chatSchema.countDocuments(query),
-    userSchema.findById(otherUserId).select("name heartsId profilePic isVerified").lean(),
+    userSchema.findById(otherUserId).select("name heartsId profilePic photoPrivacy isVerified").lean(),
+    getViewer(userId),
   ]);
   return {
-    member: other && (other.isVerified || totalMessages > 0) ? chatMember(other) : null,
+    member: other && (other.isVerified || totalMessages > 0) ? chatMember(other, viewer) : null,
     messages: messages.reverse(), // oldest first
     totalMessages,
     currentPage: current,
@@ -97,18 +99,20 @@ async function getChatList(userId) {
     },
     { $sort: { lastMessageTime: -1 } },
   ]);
-  const users = await userSchema.find({ _id: { $in: conversations.map(({ _id }) => _id) } }).select("name heartsId profilePic").lean();
+  const [users, viewer] = await Promise.all([
+    userSchema.find({ _id: { $in: conversations.map(({ _id }) => _id) } }).select("name heartsId profilePic photoPrivacy").lean(),
+    getViewer(userId),
+  ]);
   const userOf = new Map(users.map((user) => [String(user._id), user]));
 
   return conversations.map(({ _id, lastMessage, lastMessageTime, lastSender, unreadCount }) => {
     const user = userOf.get(String(_id));
-    const photo = user?.profilePic?.find((pic) => pic.primary) || user?.profilePic?.[0];
+    const { userName, photoId } = user ? chatMember(user, viewer) : { userName: "Member no longer here", photoId: null };
     return {
       userId: _id,
-      userName: user ? displayName(user.name) || `ABH-${user.heartsId}` : "Member no longer here",
+      userName,
       heartsId: user?.heartsId,
-      profilePic: photo?.s3Link || null,
-      photoId: photo?.id || null,
+      photoId,
       lastMessage,
       lastMessageTime,
       unreadCount,

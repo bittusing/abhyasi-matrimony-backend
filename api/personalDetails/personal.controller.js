@@ -3,6 +3,7 @@ const userSchema = require("../../schemas/user.schema");
 const familySchema = require("../../schemas/familyDetails.schema");
 const lifestyleSchema = require("../../schemas/lifestyle.schema");
 const personalDetailsSchema = require("../../schemas/personalDetails.schema");
+const { openPhotos } = require("../../helper_functions/photoAccess");
 const { toCodes } = require("../../helper_functions/lookups");
 
 module.exports = {
@@ -230,7 +231,7 @@ module.exports = {
     try {
       let id = req.userId;
       const [userData, familyData, lifeStyleData, personalDetailsData] = await Promise.all([
-        userSchema.findById(id).select("name heartsId profilePic description email phoneNumber alternateEmail altMobileNumber landline").lean(),
+        userSchema.findById(id).select("name heartsId profilePic photoPrivacy description email phoneNumber alternateEmail altMobileNumber landline").lean(),
         familySchema.findOne({ clientID: id }).lean(),
         lifestyleSchema.findOne({ clientID: id }).lean(),
         personalDetailsSchema.findOne({ clientID: id }).lean(),
@@ -242,7 +243,8 @@ module.exports = {
           "residentialStatus": personalDetailsData?.residentialStatus,
           "city":personalDetailsData?.city,
           "heartsId":userData?.heartsId,
-          "profilePic": userData?.profilePic
+          "profilePic": openPhotos(userData),
+          "photoPrivacy": userData?.photoPrivacy || "all"
         },
         "basic": {
           "cast": personalDetailsData?.cast,

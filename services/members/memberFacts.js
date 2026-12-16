@@ -1,0 +1,56 @@
+const userSchema = require("../../schemas/user.schema");
+const personalDetailsSchema = require("../../schemas/personalDetails.schema");
+const familySchema = require("../../schemas/familyDetails.schema");
+const lifestyleSchema = require("../../schemas/lifestyle.schema");
+const membershipService = require("../membership/membershipService");
+
+/**
+ * What lists and filters need to know about every verified member, one set per gender.
+ * It is shared by everybody who looks at matches and loaded again after a minute. Cards are always read fresh.
+ */
+const TTL = Number(process.env.MATCH_CACHE_SECONDS ?? 60) * 1000;
+const DETAILS = "-_id clientID managedBy dob height country state city income employed_in residentialStatus maritalStatus occupation religion cast motherTongue education.qualification manglik horoscope haveChildren aboutMyCareer";
+const countOf = (field) => ({ $size: { $ifNull: [`$${field}`, []] } });
+const ACCOUNT = { name: 1, heartsId: 1, createdAt: 1, lastActiveAt: 1, kycStatus: 1, memberShipExpiryDate: 1, photoPrivacy: 1, spotlightUntil: 1, description: 1, photos: countOf("profilePic"), visitors: countOf("visitors") };
+
+const sets = new Map();
+
+async function load(gender) {
+  const details = await personalDetailsSchema.find({ gender }).select(DETAILS).lean();
+  const ids = details.map(({ clientID }) => clientID);
+  const [accounts, families, lifestyles] = await Promise.all([
+    userSchema.find({ _id: { $in: ids }, isVerified: true }, ACCOUNT).lean(),
+    familySchema.find({ clientID: { $in: ids } }).select("-_id clientID familyBasedOutOf aboutMyFamily").lean(),
+    lifestyleSchema.find({ clientID: { $in: ids } }).select("-_id clientID dietaryHabits").lean(),
+  ]);
+  const byMember = (rows) => new Map(rows.map((row) => [String(row.clientID), row]));
+  const [detailsOf, familyOf, lifestyleOf] = [details, families, lifestyles].map(byMember);
+
+  return accounts.map(({ _id, description, ...account }) => {
+    const id = String(_id);
+    const { clientID, education, aboutMyCareer, ...own } = detailsOf.get(id);
+    const family = familyOf.get(id);
+    const facts = {
+      ...account,
+      ...own,
+      id,
+      education: education?.qualification,
+      familyBasedOutOf: family?.familyBasedOutOf,
+      diet: lifestyleOf.get(id)?.dietaryHabits,
+      paid: membershipService.isActive(account),
+    };
+    const filled = [description, aboutMyCareer, family?.aboutMyFamily, facts.education, facts.occupation, facts.income, facts.height, facts.city, facts.religion, facts.motherTongue, facts.diet, facts.familyBasedOutOf].filter(Boolean);
+    return { ...facts, completeness: filled.length / 12 };
+  });
+}
+
+function getFacts(gender) {
+  const hit = sets.get(gender);
+  if (hit && hit.expires > Date.now()) return hit.value;
+  const value = load(gender); // the promise is kept, so that many requests at once load it only once
+  sets.set(gender, { value, expires: Date.now() + TTL });
+  value.catch(() => sets.delete(gender));
+  return value;
+}
+
+module.exports = { getFacts, clearFacts: () => sets.clear() };

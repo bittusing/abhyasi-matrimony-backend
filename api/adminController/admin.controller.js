@@ -20,6 +20,7 @@ const { MEMBERS, STATUSES, listMembers, exportMembers, memberId } = require("../
 const { sendEmail } = require("../../helper_functions/sendEmail");
 const notification = require("../../helper_functions/notification");
 const { signedSrcmPath } = require("../../helper_functions/signedFile");
+const { openPhotos, plainId } = require("../../helper_functions/photoAccess");
 const { s3Delete } = require("../../helper_functions/s3Helper");
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -120,7 +121,7 @@ module.exports = {
       paymentAuditSchema.find({ user_id: _id }).sort({ timeStamp: -1 }).limit(20).select("gateway_type order_id order_amount order_currency order_status timeStamp notes.plan_name").lean(),
     ]);
     const { miscellaneous, matchData, matchPercentage, contact, ...sections } = profile;
-    const pick = ({ name, heartsId, email, alternateEmail, phoneNumber, countryCode, altMobileNumber, landline, isVerified, kycStatus, screenName, createdAt, lastActiveAt, source, description, profilePic }) => ({ name, heartsId, email, alternateEmail, phoneNumber, countryCode, altMobileNumber, landline, isVerified, kycStatus, screenName, createdAt, lastActiveAt, source, description, profilePic });
+    const pick = ({ name, heartsId, email, alternateEmail, phoneNumber, countryCode, altMobileNumber, landline, isVerified, kycStatus, screenName, createdAt, lastActiveAt, source, description, photoPrivacy, spotlightUntil }) => ({ name, heartsId, email, alternateEmail, phoneNumber, countryCode, altMobileNumber, landline, isVerified, kycStatus, screenName, createdAt, lastActiveAt, source, description, photoPrivacy, spotlightUntil, profilePic: openPhotos(member) });
     return ok(res, {
       member: { _id, ...pick(member), gender: miscellaneous.gender, kyc: member.kycStatus === "verified" ? { name: member.kycData?.name, dateOfBirth: member.kycData?.dateOfBirth, gender: member.kycData?.gender, address: member.kycData?.address, verifiedAt: member.kycData?.verifiedAt } : null },
       sections,
@@ -172,7 +173,7 @@ module.exports = {
 
   deleteMemberPhoto: handle(async (req, res) => {
     const member = await findMember(req.params.id);
-    const photo = member.profilePic?.find(({ id }) => id === req.params.photoId);
+    const photo = member.profilePic?.find(({ id }) => id === plainId(req.params.photoId));
     if (!photo) throw new Error("This photo was already deleted.");
     await userSchema.updateOne({ _id: member._id }, { $pull: { profilePic: { id: photo.id } } });
     if (photo.primary) await userSchema.updateOne({ _id: member._id, "profilePic.0": { $exists: true } }, { $set: { "profilePic.0.primary": true } });

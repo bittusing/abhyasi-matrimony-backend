@@ -48,7 +48,7 @@ before(async () => {
   await schema("lookup").collection.insertOne({ ...require("../scripts/data/lookups") });
   server = spawn(process.execPath, ["app.js"], {
     cwd: path.join(__dirname, ".."),
-    env: { ...process.env, MONGO_URI: uri, APP_PORT: String(PORT), SECRET_KEY: "test-secret", MASTER_PASSWORD: "Master-For-Tests-1", IS_PROD: "FALSE", SMS_MODE: "console", LOCAL_STORAGE_DIR: storage, PHOTO_CACHE_DIR: path.join(storage, "cache"), DP_BUCKET_NAME: "dp", SRCM_BUCKET_NAME: "srcm", RAZORPAY_KEY_ID: "x", RAZORPAY_KEY_SECRET: "x", SEND_GRID_API_KEY: "", FIREBASE_SERVICE_ACCOUNT: "", SANDBOX_API_KEY: "", PASSWORD_REGEX: "^(?=.*[A-Za-z])(?=.*\\d).{8,}$", PHONE_NUMBER_REGEX: "^[0-9]+$" },
+    env: { ...process.env, MONGO_URI: uri, APP_PORT: String(PORT), SECRET_KEY: "test-secret", MATCH_CACHE_SECONDS: "0", MASTER_PASSWORD: "Master-For-Tests-1", IS_PROD: "FALSE", SMS_MODE: "console", LOCAL_STORAGE_DIR: storage, PHOTO_CACHE_DIR: path.join(storage, "cache"), DP_BUCKET_NAME: "dp", SRCM_BUCKET_NAME: "srcm", RAZORPAY_KEY_ID: "x", RAZORPAY_KEY_SECRET: "x", SEND_GRID_API_KEY: "", FIREBASE_SERVICE_ACCOUNT: "", SANDBOX_API_KEY: "", PASSWORD_REGEX: "^(?=.*[A-Za-z])(?=.*\\d).{8,}$", PHONE_NUMBER_REGEX: "^[0-9]+$" },
   });
   server.stdout.on("data", (data) => (output += data));
   server.stderr.on("data", (data) => (output += data));
@@ -229,6 +229,167 @@ test("matches: pages without repeats, filters, interests and blocks", async () =
   assert.deepEqual([mine.accepted, mine.interestSent, mine.ignored], [1, 0, 1]);
   const accepted = (await api("GET", "/dashboard/getAcceptanceProfiles/acceptedMe", { token: man.token })).body;
   assert.deepEqual(accepted.filteredProfiles.map(({ clientID }) => clientID), [a.id]);
+});
+
+const withPlan = (counts = {}, flags = {}) => ({ memberShipExpiryDate: new Date(Date.now() + 1e9), balances: counts, planBenefits: { counts, flags } });
+const photoOf = async (member) => {
+  const form = new FormData();
+  form.append("profilePhoto", new Blob([await sharp({ create: { width: 600, height: 600, channels: 3, background: "#a21a31" } }).jpeg().toBuffer()], { type: "image/jpeg" }), "p.jpg");
+  form.append("primary", "true");
+  return (await api("POST", "/profile/uploadProfilePic", { token: member.token, raw: form })).body.id;
+};
+
+test("refine matches: counts fit the results, for every option and list", async () => {
+  // Everybody here lives in their own country code, so that other tests do not change the numbers.
+  const here = { country: "Test_1" };
+  const man = await makeMember({}, { gender: "M", cast: "brahmin_gaur" });
+  const casts = require("../scripts/data/lookups").casts.filter(({ label }) => label.startsWith("Brahmin - ")).map(({ value }) => value);
+  const women = [
+    [{ kycStatus: "verified", lastActiveAt: new Date() }, { religion: "hin", cast: casts[0], height: 60, income: 5, managedBy: "self", dob: new Date(2000, 0, 1) }],
+    [{}, { religion: "hin", cast: casts[1], height: 64, income: 11, managedBy: "parent", dob: new Date(1990, 0, 1) }],
+    [{ lastActiveAt: new Date(Date.now() - 3 * 864e5) }, { religion: "sik", cast: "kayastha", height: 68, income: 1, managedBy: "self", horoscope: "mesh", dob: new Date(1985, 0, 1) }],
+    [{}, { religion: "hin", maritalStatus: "div" }],
+  ];
+  for (const [account, details] of women) await makeMember(account, { ...here, ...details });
+  const call = async (url, filters, more = {}) => {
+    const { status, body } = await api("POST", `/dashboard/${url}`, { token: man.token, body: { page: 1, limit: 50, filters: { country: ["Test_1"], ...filters }, ...more } });
+    assert.equal(status, 200, JSON.stringify(body));
+    return body;
+  };
+  const total = async (filters) => (await call("matches", filters)).total;
+  const options = (panel, key) => Object.fromEntries(panel.groups.find((group) => group.key === key).options.map(({ value, count }) => [value, count]));
+
+  assert.equal(await total({}), 3, "never-married members only see never-married members");
+  assert.equal(await total({ maritalStatus: ["nvm", "div"] }), 4, "unless they choose otherwise");
+  assert.equal(await total({ religion: ["hin"] }), 2);
+  assert.equal(await total({ religion: ["hin", "sik"], smart: ["self"] }), 2);
+  assert.equal(await total({ smart: ["self", "verified"] }), 1, "smart filters must all fit");
+  assert.equal(await total({ castGroup: ["Brahmin"] }), 2);
+  assert.equal(await total({ height: { min: 62 } }), 2);
+  assert.equal(await total({ height: { min: 62, max: 66 } }), 1);
+  assert.equal(await total({ incomeUsd: { min: 2 } }), 2);
+  assert.equal(await total({ income: { min: 11 } }), 2, "dollars are compared with rupees on one scale");
+  assert.equal(await total({ age: { max: 30 } }), 1);
+  assert.equal(await total({ horoscope: ["any"] }), 1);
+  assert.equal(await total({ activity: ["week"] }), 2);
+  assert.equal(await total({ religion: { $ne: "x" }, height: "abc", unknown: ["1"], smart: ["nope"].slice(1) }), 3, "unusable values are ignored");
+
+  for (const chosen of [{}, { religion: ["hin"] }, { smart: ["self"], height: { max: 66 } }]) {
+    const panel = await call("matchFilters", chosen);
+    assert.equal(panel.total, await total(chosen));
+    for (const group of panel.groups) {
+      for (const { value, count, label } of group.options || []) {
+        assert.ok(label, `${group.key} ${value}`);
+        const wanted = group.key === "smart" ? [...new Set([...(chosen.smart || []), value])] : [value];
+        assert.equal(count, await total({ ...chosen, [group.key]: wanted }), `${group.key}=${value} with ${JSON.stringify(chosen)}`);
+      }
+    }
+  }
+  const panel = await call("matchFilters", { religion: ["sik"] });
+  assert.deepEqual(options(panel, "religion"), { hin: 2, sik: 1 }, "the other options of a chosen filter stay available");
+  assert.deepEqual(options(panel, "maritalStatus"), { nvm: 1 });
+  assert.deepEqual(options(await call("matchFilters", {}), "maritalStatus"), { nvm: 3, div: 1 });
+  assert.equal((await api("GET", "/dashboard/getAllProfiles?page=1&filter=verified", { token: man.token })).status, 200, "older apps");
+  assert.equal((await api("POST", "/dashboard/searchProfile", { token: man.token, body: { country: ["Test_1"], height: { min: 62, max: 84 }, page: 1 } })).body.total, 2, "older apps");
+});
+
+test("private photos are only open to members the owner is interested in", async () => {
+  const man = await makeMember({}, { gender: "M" });
+  const woman = await makeMember({}, { country: "Test_2" });
+  const id = await photoOf(woman);
+  const card = async () => (await api("POST", "/dashboard/matches", { token: man.token, body: { page: 1, filters: { country: ["Test_2"] } } })).body.filteredProfiles[0];
+  const open = (photo) => api("GET", `/profile/file/${woman.id}/${photo}`).then(({ status }) => status);
+  const privacy = (photoPrivacy) => api("POST", "/profile/photoPrivacy", { token: woman.token, body: { photoPrivacy } });
+
+  assert.equal((await card()).profilePic[0].id, id);
+  assert.equal((await privacy("nobody")).status, 400);
+  assert.equal((await privacy("interest")).status, 200);
+  assert.deepEqual([(await card()).profilePic, (await card()).photosHidden], [[], true]);
+  assert.equal(await open(id), 403, "the old address stops working");
+  assert.equal(await open(`${id}~99999~abcdefabcdefabcdefabcdef`), 403);
+  const detail = async () => (await api("GET", `/dashboard/getDetailView1/${woman.id}`, { token: man.token })).body.data.miscellaneous;
+  assert.deepEqual([(await detail()).profilePic, (await detail()).photosHidden], [[], true]);
+  assert.equal((await api("POST", "/dashboard/matches", { token: man.token, body: { page: 1, filters: { country: ["Test_2"], photo: ["yes"] } } })).body.total, 0);
+
+  const own = (await api("GET", "/auth/getUser", { token: woman.token })).body.data.profilePic[0].id;
+  assert.equal(await open(own), 200, "the owner sees them");
+  await api("POST", "/interest/sendInterest", { token: man.token, body: { targetId: woman.id } });
+  assert.equal((await detail()).photosHidden, true, "sending an interest does not open them");
+  await api("POST", "/interest/updateInterest", { token: woman.token, body: { _id: man.id, status: "accept" } });
+  const seen = await detail();
+  assert.equal(seen.photosHidden, false);
+  assert.equal(await open(seen.profilePic[0].id), 200);
+  const admin = await makeMember({ role: "admin" });
+  const row = (await api("GET", `/chAdmin/members?q=${woman.phone}`, { token: admin.token })).body.members[0];
+  assert.equal(await open(row.photoId), 200, "admins see them");
+  assert.equal((await api("DELETE", `/profile/deleteProfilePic/${own}`, { token: woman.token })).status, 200);
+});
+
+test("Super Interest: spends one, comes first, and is never paid twice", async () => {
+  const man = await makeMember(withPlan({ superInterests: 2 }), { gender: "M" });
+  const other = await makeMember({}, { gender: "M" });
+  const [a, b, c] = [await makeMember(), await makeMember(), await makeMember()];
+  const send = (id, extra = { super: true }, from = man) => api("POST", "/interest/sendInterest", { token: from.token, body: { targetId: id, ...extra } });
+  const left = async () => (await User.findById(man.id).lean()).balances.superInterests;
+
+  await send(a.id, {});
+  const results = await Promise.all([send(a.id), send(a.id), send(a.id)]);
+  assert.ok(results.every(({ status }) => status === 200), JSON.stringify(results.map(({ body }) => body)));
+  assert.equal(await left(), 1, "pressing quickly spends one");
+  await send(a.id, {}, other);
+  const received = (await api("GET", "/interest/getInterests", { token: a.token })).body.filteredProfiles;
+  assert.deepEqual(received.map(({ clientID, isSuperReceived }) => [clientID, isSuperReceived]), [[man.id, true], [other.id, false]]);
+
+  assert.equal((await send(b.id)).body.superInterestsLeft, 0);
+  const none = await send(c.id);
+  assert.deepEqual([none.status, none.body.err.upgradeRequired], [403, true]);
+  assert.equal(await schema("interest").countDocuments({ requester_id: man.id }), 2, "nothing is sent without a Super Interest left");
+  assert.equal((await send(c.id, { super: true }, other)).status, 403, "needs a plan");
+});
+
+test("Spotlight puts a member first for a day", async () => {
+  const man = await makeMember({}, { gender: "M" });
+  for (let i = 0; i < 5; i++) await makeMember({ lastActiveAt: new Date() }, { country: "Test_3" });
+  const star = await makeMember(withPlan({ spotlights: 2 }), { country: "Test_3" });
+  const start = () => api("POST", "/dashboard/spotlight", { token: star.token });
+  const results = await Promise.all([start(), start()]);
+  assert.deepEqual(results.map(({ status }) => status).sort(), [200, 400], "one at a time");
+  assert.equal((await User.findById(star.id).lean()).balances.spotlights, 1);
+  const list = (await api("POST", "/dashboard/matches", { token: man.token, body: { page: 1, filters: { country: ["Test_3"] } } })).body.filteredProfiles;
+  assert.deepEqual([list[0].clientID, list[0].isSpotlight, list[1].isSpotlight], [star.id, true, false]);
+  assert.equal((await api("POST", "/dashboard/spotlight", { token: man.token })).status, 403);
+});
+
+test("Top Profiles: part of a plan, verified members with a photo", async () => {
+  const free = await makeMember({}, { gender: "M" });
+  const man = await makeMember(withPlan({}, { topProfiles: true }), { gender: "M" });
+  const [good, better, hidden] = [await makeMember({ kycStatus: "verified" }, { country: "Test_4" }), await makeMember({ kycStatus: "verified" }, { country: "Test_4", religion: "sik" }), await makeMember({ kycStatus: "verified", photoPrivacy: "interest" }, { country: "Test_4" })];
+  await makeMember({ kycStatus: "verified" }, { country: "Test_4" });
+  for (const member of [good, better, hidden]) await photoOf(member);
+  await schema("partnerPreference").create({ clientID: man.id, religion: ["sik"] });
+  const top = (member) => api("POST", "/dashboard/matches", { token: member.token, body: { list: "top", page: 1, filters: { country: ["Test_4"] } } });
+  assert.equal((await top(free)).status, 403);
+  assert.deepEqual((await top(man)).body.filteredProfiles.map(({ clientID }) => clientID), [better.id, good.id]);
+});
+
+test("contact sharing opens the contact for one member, without using a contact view", async () => {
+  const man = await makeMember(withPlan({}, { contactSharing: true }), { gender: "M" });
+  const [a, b] = [await makeMember(withPlan({ contactViews: 1 })), await makeMember()];
+  const share = (from, targetId, yes = true) => api("POST", "/dashboard/shareContact", { token: from.token, body: { targetId, share: yes } });
+  const contact = async (viewer) => (await api("GET", `/dashboard/getDetailView1/${man.id}`, { token: viewer.token })).body.data.contact.phoneNumber;
+  assert.equal((await share(b, man.id)).status, 403, "part of a plan");
+  assert.equal((await share(man, a.id)).status, 200);
+  assert.deepEqual([await contact(a), await contact(b)], [`+91${man.phone}`, ""]);
+  await api("GET", `/dashboard/unlockProfile/${man.id}`, { token: a.token });
+  assert.equal((await User.findById(a.id).lean()).balances.contactViews, 1);
+  const list = (url, member) => api("GET", `/dashboard/${url}?page=1`, { token: member.token }).then(({ body }) => body.filteredProfiles.map(({ clientID }) => clientID));
+  assert.deepEqual([await list("contactsSharedWithMe", a), await list("contactsSharedByMe", man)], [[man.id], [a.id]]);
+  assert.equal((await api("GET", "/dashboard/activityCounts", { token: a.token })).body.totals.contactSharedWithMe, 1);
+  assert.equal((await share(man, a.id, false)).status, 200);
+  assert.equal(await contact(a), "");
+  await share(man, a.id);
+  await api("GET", `/dashboard/blockProfile/${a.id}`, { token: man.token });
+  assert.deepEqual((await User.findById(man.id).lean()).contactSharedWith, []);
 });
 
 test("labels from older apps are saved as codes", async () => {

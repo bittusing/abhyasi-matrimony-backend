@@ -1,9 +1,9 @@
 const mongoose = require("mongoose");
 const interestSchema = require("../../schemas/interest.schema");
 const userSchema = require("../../schemas/user.schema");
-const partnerPreferenceSchema = require("../../schemas/partnerPreference.schema");
 const { sendNotificationToUser } = require("../../helper_functions/notification");
-const { findMatches, baseQuery, conditions } = require("../../services/members/matchService");
+const { findMatches } = require("../../services/members/matchService");
+const { makeSuper } = require("../../services/members/connectService");
 const { getActivityList } = require("../../services/members/activityService");
 
 const ok = (res, message, data) => res.send({ code: "CH200", status: "success", message, ...data });
@@ -12,6 +12,7 @@ const handle = (handler) => async (req, res) => {
   try {
     await handler(req, res);
   } catch (error) {
+    if (error.upgradeRequired) return res.status(403).send({ code: "CH403", status: "failed", err: { msg: error.message, upgradeRequired: true } });
     console.error(`${req.method} ${req.baseUrl}${req.route?.path}:`, error.message);
     res.status(400).send({ code: "CH400", status: "failed", err: error.message || "Something went wrong. Please try again." });
   }
@@ -33,6 +34,13 @@ module.exports = {
     ]);
     if (!target) throw new Error("This profile is not available.");
     if (me?.blockList?.includes(targetId)) throw new Error("You have blocked this member. Unblock them first.");
+
+    if (req.body.super === true) {
+      const { superInterestsLeft, already } = await makeSuper(own, targetId);
+      if (already) return ok(res, "Super Interest already sent.", { isSuper: true });
+      void sendNotificationToUser(targetId, "You got a Super Interest!", "Someone likes your profile a lot. See who it is!");
+      return ok(res, "Super Interest sent.", { isSuper: true, superInterestsLeft });
+    }
 
     // One interest per pair, also when the button is pressed twice quickly.
     const { upsertedCount } = await interestSchema.updateOne(
@@ -72,9 +80,7 @@ module.exports = {
 
   /** Members who fit the saved partner preference */
   getDailyRecommendations: handle(async (req, res) => {
-    const [base, preference] = await Promise.all([baseQuery(req.userId), partnerPreferenceSchema.findOne({ clientID: req.userId }).lean()]);
-    const { age, ...wishes } = preference || {}; // age is left out, as before: it only narrows the search page
     const { page, limit, q, filter } = req.query;
-    return ok(res, "DR fetched successfully.", await findMatches(req.userId, "daily", { ...base, ...conditions(wishes) }, { page, limit, q, filter }));
+    return ok(res, "DR fetched successfully.", await findMatches(req.userId, "daily", { page, limit, q, filters: typeof filter === "string" && filter ? { smart: filter.split(",") } : {} }));
   }),
 };

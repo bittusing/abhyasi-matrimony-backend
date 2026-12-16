@@ -18,6 +18,8 @@ const LISTS = {
   iDeclined: { type: "iDeclined", from: "received", status: "reject", keepDeclined: true },
   theyDeclined: { type: "theyDeclined", from: "sent", status: "reject" },
   unlockedProfiles: { type: "unlockedProfiles", field: "unlockedProfiles", keepBlocked: true, keepDeclined: true },
+  contactSharedWithMe: { type: "contactSharedWithMe", from: "shared" },
+  contactSharedByMe: { type: "contactSharedByMe", field: "contactSharedWith", keepBlocked: true, keepDeclined: true },
   shortlisted: { type: "shortlistedProfile", field: "shortlistedProfiles", keepDeclined: true },
   ignored: { type: "ignoredProfile", field: "ignoreList", keepDeclined: true },
   blocked: { type: "blockedProfile", field: "blockList", keepBlocked: true, keepDeclined: true },
@@ -33,17 +35,19 @@ async function loadLists(userId, names) {
     getViewer(userId),
     fields.length ? userSchema.findById(userId).select(fields.join(" ")).lean() : null,
     needsInterests("sent") ? interestSchema.find({ requester_id: userId }).select("receiver_id status timeStamp respondedAt").lean() : [],
-    needsInterests("received") ? interestSchema.find({ receiver_id: userId }).select("requester_id status timeStamp respondedAt").lean() : [],
+    needsInterests("received") ? interestSchema.find({ receiver_id: userId }).select("requester_id status isSuper timeStamp respondedAt").lean() : [],
   ]);
+  const isWaitingSuper = ({ isSuper, status }) => Number(Boolean(isSuper) && status === "new");
   const latest = (a, b) => new Date(b.respondedAt || b.timeStamp) - new Date(a.respondedAt || a.timeStamp);
   const interests = {
     sent: sent.sort(latest).map(({ receiver_id, status }) => ({ id: String(receiver_id), status })),
-    received: received.sort(latest).map(({ requester_id, status }) => ({ id: String(requester_id), status })),
+    // Super Interests stay on top until they are answered.
+    received: received.sort((a, b) => isWaitingSuper(b) - isWaitingSuper(a) || latest(a, b)).map(({ requester_id, status }) => ({ id: String(requester_id), status })),
   };
 
   const result = {};
   for (const { name, field, from, status, keepBlocked, keepDeclined } of lists) {
-    const ids = field ? newestFirst(user?.[field]) : interests[from].filter((each) => each.status === status).map(({ id }) => id);
+    const ids = field ? newestFirst(user?.[field]) : from === "shared" ? [...viewer.contactSharedBy] : interests[from].filter((each) => each.status === status).map(({ id }) => id);
     result[name] = [...new Set(ids)].filter((id) => (keepBlocked || !viewer.blocked.has(id)) && (keepDeclined || !viewer.declined.has(id)));
   }
 

@@ -89,6 +89,18 @@ const userSchema = new mongoose.Schema({
   unlockedProfiles: {
     type: Array
   },
+  // Members with whom this member shared the phone number and email
+  contactSharedWith: {
+    type: [String],
+    default: []
+  },
+  // Who sees the photos: "all", or "interest" for members this member is interested in
+  photoPrivacy: {
+    type: String,
+    enum: ['all', 'interest'],
+    default: 'all'
+  },
+  spotlightUntil: Date,
   screenName: {
     type: String
   },
@@ -120,6 +132,8 @@ userSchema.index({ heartsId: 1 });
 userSchema.index({ createdAt: -1 });
 userSchema.index({ isVerified: 1, createdAt: -1 });
 userSchema.index({ blockList: 1 });
+userSchema.index({ visitors: 1 });
+userSchema.index({ contactSharedWith: 1 });
 userSchema.index({ fcmToken: 1 }, { sparse: true });
 userSchema.index({ memberShipExpiryDate: 1 });
 const User = mongoose.model('User', userSchema);
