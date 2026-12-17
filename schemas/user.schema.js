@@ -106,6 +106,11 @@ const userSchema = new mongoose.Schema({
     type: [String],
     default: []
   },
+  // Members who asked for the time and place of birth, to match kundlis
+  horoscopeRequests: {
+    type: [String],
+    default: []
+  },
   screenName: {
     type: String
   },

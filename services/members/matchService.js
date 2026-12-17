@@ -7,6 +7,7 @@ const { getViewer, getCards } = require("../../helper_functions/getUsers");
 const { getLookupMaps, getStateMap, getCityMap } = require("../../helper_functions/lookups");
 const { addLabels, displayName } = require("../../helper_functions/profileLabels");
 const { getFacts } = require("./memberFacts");
+const { addGunas, rankByGunas } = require("../astro/astroService");
 const { FILTERS, isChosen, passes, cleanFilters, tester, describeFilters, describeChips, castGroupsOf, hasPhoto, within } = require("./matchFilters");
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -14,7 +15,7 @@ const TOP_COUNT = 50;
 const MARRIED_BEFORE = ["ann", "sep", "wid", "div", "pend"];
 
 /** The lists on the Matches page. `search` is the search page of older apps: it also shows members who got an interest. */
-const LISTS = { all: {}, daily: { wishes: true }, new: { joinedWithin: 30 }, top: { wishes: true, top: true }, search: { showSent: true } };
+const LISTS = { all: {}, daily: { wishes: true }, new: { joinedWithin: 30 }, top: { wishes: true, top: true }, search: { showSent: true }, kundli: {} };
 
 // A list keeps its order while somebody scrolls through it: page 1 works it out, later pages read it from here.
 const LIST_TTL = 10 * 60 * 1000;
@@ -180,6 +181,7 @@ async function findMatches(userId, list, { page, limit, q, filters: given } = {}
   if (!ids) {
     const { shown } = await getCandidates(viewer, name, q, filters);
     ids = sortMembers(shown.filter(tester(filters, viewer)), name, viewer).map(({ id }) => id);
+    if (name === "kundli") ids = await rankByGunas(userId, ids); // best guna score first
     remember(key, ids);
   }
   const start = (number - 1) * size;
@@ -187,6 +189,7 @@ async function findMatches(userId, list, { page, limit, q, filters: given } = {}
   const shown = ids.slice(start, start + size).filter((id) => !viewer.ignored.has(id) && !viewer.blocked.has(id) && !viewer.declined.has(id));
   const cards = await getCards(shown, viewer);
   if (name !== "daily") await markCompatible(cards, viewer); // daily picks all fit
+  await addGunas(userId, cards);
   return { filteredProfiles: cards, total: ids.length, page: number, hasMore: start + size < ids.length, ...(number === 1 && paged ? { chips: describeChips(viewer) } : {}) };
 }
 

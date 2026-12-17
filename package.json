@@ -4,7 +4,7 @@
   "description": "Abhyasi Matrimony App",
   "main": "app.js",
   "scripts": {
-    "test": "node --test --test-concurrency=1 tests/membership.test.js tests/api.test.js",
+    "test": "node --test --test-concurrency=1 tests/astro.test.js tests/membership.test.js tests/api.test.js",
     "start": "env-cmd -f .env nodemon app.js",
     "start:prod": "env-cmd -f .env.prod nodemon app.js",
     "prod": "env-cmd -f .env.prod node app.js",
@@ -19,6 +19,7 @@
     "@aws-sdk/client-s3": "^3.940.0",
     "@sendgrid/mail": "^7.7.0",
     "argon2": "^0.30.3",
+    "astronomy-engine": "^2.1.19",
     "aws-sdk": "^2.1416.0",
     "axios": "^1.4.0",
     "compression": "^1.8.2",
