@@ -10,7 +10,8 @@ const logicalRouter = require("./api/logicController/logic.router");
 const dashboardRouter = require("./api/dashboardController/dashboard.router");
 const adminChRouter = require("./api/adminController/admin.router");
 const chatRouter = require("./api/chatController/chat.router");
-const kycRouter = require("./api/kycController/kyc.router");
+// Aadhaar/PAN verification is switched off for now. To bring it back, undo these two lines.
+// const kycRouter = require("./api/kycController/kyc.router");
 const { getSiteSettings, getPublicPlans } = require("./api/commonApis/common.controller");
 
 router.use("/api/auth", userRouter);
@@ -24,7 +25,7 @@ router.use("/api/interest", logicalRouter);
 router.use("/api/dashboard", dashboardRouter);
 router.use("/api/chAdmin", adminChRouter);
 router.use("/api/chat", chatRouter);
-router.use("/api/kyc", kycRouter);
+// router.use("/api/kyc", kycRouter);
 router.get("/api/settings", getSiteSettings);
 router.get("/api/settings/plans", getPublicPlans);
 module.exports=router;

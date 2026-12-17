@@ -45,6 +45,10 @@ const passwordIn = (value) => {
 const otpText = (otp) => `Your OTP Code is ${otp}. Do not share it with anyone. From ConnectingHeart . #TeamDigiCoders`; // must match the approved DLT template
 const maskEmail = (email) => email.replace(/^(.)(.*)(@.*)$/, (_, first, middle, domain) => `${first}${"*".repeat(Math.max(middle.length, 2))}${domain}`);
 
+// Aadhaar/PAN verification is switched off for now: a member saved on that step goes on to the SRCM step.
+// To bring it back, make this return screenName unchanged.
+const currentStep = (screenName) => (String(screenName || "").toLowerCase() === "kycverification" ? "srcmdetails" : screenName);
+
 module.exports = {
   generateOtp: handle(async (req, res) => {
     const phoneNumber = phoneIn(req.body.phoneNumber);
@@ -129,7 +133,7 @@ module.exports = {
       message: "You have successfully logged in.",
       id: user._id,
       token: auth.generateToken(user._id, user.role),
-      screenName: user.screenName,
+      screenName: currentStep(user.screenName),
     });
   }),
 
@@ -142,11 +146,11 @@ module.exports = {
       personalDetailsSchema.findOne({ clientID: req.userId }).select("gender").lean(),
     ]);
     if (!user) throw new Error("User not found.");
-    return ok(res, { message: "User fetched successfully.", data: { ...user, profilePic: openPhotos(user), gender: personal?.gender } });
+    return ok(res, { message: "User fetched successfully.", data: { ...user, screenName: currentStep(user.screenName), profilePic: openPhotos(user), gender: personal?.gender } });
   }),
 
   updateLastActiveScreen: handle(async (req, res) => {
-    const requested = text(req.params.screen).slice(0, 40);
+    const requested = currentStep(text(req.params.screen).slice(0, 40));
     // Only the admin's verification opens the member area.
     const verified = requested.toLowerCase() === "dashboard" && (await userSchema.exists({ _id: req.userId, isVerified: true }));
     const screenName = requested.toLowerCase() === "dashboard" && !verified ? "underVerification" : requested;
@@ -167,7 +171,7 @@ module.exports = {
   validateToken: handle(async (req, res) => {
     const user = await userSchema.findById(req.userId).select("screenName").lean();
     if (!user) throw new Error("Invalid user. Please try again.");
-    return ok(res, { screenName: user.screenName, message: "Token is valid" });
+    return ok(res, { screenName: currentStep(user.screenName), message: "Token is valid" });
   }),
 
   changePassword: handle(async (req, res) => {
