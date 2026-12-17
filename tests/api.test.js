@@ -556,3 +556,71 @@ test("success stories: members send, only approved ones are shown, only admins a
   assert.equal(shown.coupleNames, "Asha & Ravi");
   assert.equal(shown.clientID, undefined, "who sent it stays private");
 });
+
+test("admin: newest photos to check, interests between members, photo and spotlight filters", async () => {
+  const admin = await makeMember({ role: "admin" });
+  const call = (url) => api("GET", `/chAdmin${url}`, { token: admin.token });
+  const waiting = await makeMember({ isVerified: false, screenName: "underVerification" }, { gender: "M", dob: new Date(1994, 1, 1) });
+  const shown = await makeMember();
+  const without = await makeMember();
+  const waitingPhoto = await photoOf(waiting);
+  const shownPhoto = await photoOf(shown);
+  assert.equal((await api("POST", "/profile/photoPrivacy", { token: shown.token, body: { photoPrivacy: "interest" } })).status, 200);
+
+  for (const url of ["/photos", "/interests"]) {
+    assert.equal((await api("GET", `/chAdmin${url}`)).status, 401, url);
+    assert.equal((await api("GET", `/chAdmin${url}`, { token: shown.token })).status, 403, url);
+  }
+
+  // Photos: newest upload first, private ones with an id that opens
+  let r = await call("/photos?limit=2");
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(r.body.items.map(({ memberId }) => memberId), [shown.id, waiting.id], "newest upload first");
+  assert.ok(r.body.total >= 2 && r.body.limit === 2 && r.body.page === 1);
+  const [newest] = r.body.items;
+  assert.equal(newest.primary, true);
+  assert.equal(newest.isVerified, true);
+  assert.ok(Math.abs(Date.parse(newest.uploadedAt) - Date.now()) < 60000, newest.uploadedAt);
+  assert.equal(newest.photoId.split("~")[0], shownPhoto, "the private photo comes with a signed id");
+  assert.equal((await api("GET", `/profile/file/${shown.id}/${newest.photoId}`)).status, 200);
+  assert.equal((await api("GET", `/profile/file/${shown.id}/${shownPhoto}`)).status, 403);
+  assert.equal((await call("/photos?page=2&limit=1")).body.items[0].memberId, waiting.id);
+
+  const pending = (await call("/photos?status=pending")).body.items;
+  assert.ok(pending.some(({ memberId }) => memberId === waiting.id) && pending.every(({ isVerified, screenName }) => !isVerified && /^underverification$/i.test(screenName)));
+  const verified = (await call("/photos?status=verified")).body.items;
+  assert.ok(verified.some(({ memberId }) => memberId === shown.id) && verified.every(({ isVerified }) => isVerified));
+  assert.equal((await api("DELETE", `/chAdmin/members/${waiting.id}/photos/${waitingPhoto}`, { token: admin.token })).status, 200);
+  assert.ok((await call("/photos?status=pending")).body.items.every(({ memberId }) => memberId !== waiting.id), "a deleted photo is gone");
+
+  // Members: with or without photo, in Spotlight
+  const count = async (query) => (await call(`/members?${query}`)).body.total;
+  assert.equal(await count(`photo=yes&q=${shown.phone}`), 1);
+  assert.equal(await count(`photo=no&q=${shown.phone}`), 0);
+  assert.equal(await count(`photo=no&q=${without.phone}`), 1);
+  await User.updateOne({ _id: without.id }, { spotlightUntil: new Date(Date.now() + 24 * 60 * 60 * 1000) });
+  assert.equal(await count(`spotlight=active&q=${without.phone}`), 1);
+  assert.equal(await count(`spotlight=active&q=${shown.phone}`), 0);
+  assert.match((await call(`/members/export?photo=no&q=${without.phone}`)).body.toString(), new RegExp(`ABH-${(await User.findById(without.id).lean()).heartsId}`));
+
+  // Interests: newest first, both sides named, by status and by member
+  const man = await makeMember({}, { gender: "M", dob: new Date(1994, 1, 1) });
+  for (const target of [shown, without]) assert.equal((await api("POST", "/interest/sendInterest", { token: man.token, body: { targetId: target.id } })).status, 200);
+  assert.equal((await api("POST", "/interest/updateInterest", { token: shown.token, body: { _id: man.id, status: "accept" } })).status, 200);
+  r = await call(`/interests?member=${man.id}`);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.total, 2);
+  assert.deepEqual(r.body.statuses.slice(0, 3), ["new", "accept", "reject"]);
+  assert.deepEqual(r.body.items.map(({ to }) => to._id), [without.id, shown.id], "newest first");
+  const accepted = r.body.items[1];
+  assert.equal(accepted.status, "accept");
+  assert.equal(accepted.superInterest, false);
+  assert.equal(accepted.from._id, man.id);
+  assert.ok(accepted.from.name && accepted.from.heartsId > 0 && accepted.to.name);
+  assert.ok(Date.parse(accepted.updatedAt) >= Date.parse(accepted.createdAt));
+  assert.deepEqual((await call(`/interests?member=${man.id}&status=new`)).body.items.map(({ to }) => to._id), [without.id]);
+  r = await call(`/interests?member=${shown.id}&limit=1&page=1`);
+  assert.deepEqual([r.body.items.length, r.body.total, r.body.items[0].from._id], [1, 1, man.id], "either side counts");
+  assert.ok((await call("/interests?status=accept")).body.items.every(({ status }) => status === "accept"));
+  assert.equal((await call("/interests?member=nope")).status, 400);
+});

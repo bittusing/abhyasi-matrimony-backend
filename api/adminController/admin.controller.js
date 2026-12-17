@@ -24,6 +24,8 @@ const { openPhotos, plainId } = require("../../helper_functions/photoAccess");
 const { s3Delete } = require("../../helper_functions/s3Helper");
 
 const DAY = 24 * 60 * 60 * 1000;
+// "new" is waiting for an answer; a cancelled interest is deleted.
+const INTEREST_STATUSES = ["new", "accept", "reject"];
 const ok = (res, data) => res.send({ code: "CH200", status: "success", ...data });
 /** Runs a handler and answers with the error's message when it throws. */
 const handle = (handler) => async (req, res) => {
@@ -188,6 +190,65 @@ module.exports = {
       deletedUserSchema.countDocuments(),
     ]);
     return ok(res, { members, total, page, limit });
+  }),
+
+  // ---- Checking what members do ----
+  /** Every member photo, newest upload first, so that admins can check and remove them. */
+  getPhotos: handle(async (req, res) => {
+    const { page, limit, skip } = paging({ ...req.query, limit: req.query.limit || 24 });
+    const status = text(req.query.status, 20);
+    const match = { ...MEMBERS, ...(status === "verified" ? STATUSES.verified : status === "pending" ? STATUSES.pending : {}), "profilePic.0": { $exists: true } };
+    // New file names and ids start with the upload time (Date.now()); older ones may not.
+    const uploadTime = (field) => ({
+      $let: {
+        vars: { found: { $regexFind: { input: { $toString: { $ifNull: [field, ""] } }, regex: "^\\d{13}" } } },
+        in: { $cond: [{ $eq: ["$$found", null] }, null, { $toLong: "$$found.match" }] },
+      },
+    });
+    const [result] = await userSchema.aggregate([
+      { $match: match },
+      { $project: { name: 1, heartsId: 1, isVerified: 1, screenName: 1, photoPrivacy: 1, profilePic: 1 } },
+      { $unwind: "$profilePic" },
+      // A photo without an id cannot be opened or deleted anywhere
+      { $match: { "profilePic.id": { $nin: [null, ""] } } },
+      { $addFields: { uploadedMs: { $ifNull: [uploadTime("$profilePic.s3Link"), uploadTime("$profilePic.id")] } } },
+      { $sort: { uploadedMs: -1, _id: -1, "profilePic.id": -1 } },
+      { $facet: { items: [{ $skip: skip }, { $limit: limit }], total: [{ $count: "count" }] } },
+    ]);
+    const items = (result?.items || []).map(({ _id, name, heartsId, isVerified, screenName, photoPrivacy, profilePic, uploadedMs }) => {
+      // Private photos need a signed id to open, like in the members list
+      const [photo] = openPhotos({ _id, photoPrivacy, profilePic: [profilePic] });
+      return { memberId: _id, name, heartsId, isVerified: Boolean(isVerified), screenName: screenName || null, photoId: photo.id, primary: Boolean(profilePic.primary), uploadedAt: uploadedMs ? new Date(Number(uploadedMs)).toISOString() : null };
+    });
+    return ok(res, { items, total: result?.total[0]?.count || 0, page, limit });
+  }),
+
+  /** Interests between members, newest first, of everybody or of one member. */
+  getInterests: handle(async (req, res) => {
+    const { page, limit, skip } = paging(req.query);
+    const query = {};
+    const status = text(req.query.status, 20);
+    if (status && status !== "all") query.status = status;
+    if (req.query.member) {
+      const id = new mongoose.Types.ObjectId(memberId(text(req.query.member, 40)));
+      query.$or = [{ requester_id: id }, { receiver_id: id }];
+    }
+    const [rows, total, found] = await Promise.all([
+      interestSchema.find(query).sort({ timeStamp: -1, _id: -1 }).skip(skip).limit(limit).lean(),
+      interestSchema.countDocuments(query),
+      interestSchema.distinct("status"),
+    ]);
+    const people = await namesOf(rows.flatMap(({ requester_id, receiver_id }) => [requester_id, receiver_id]));
+    const short = (id) => {
+      const person = people.get(String(id));
+      return person ? { _id: person._id, name: person.name, heartsId: person.heartsId } : null;
+    };
+    const items = rows.map((row) => {
+      const createdAt = row.timeStamp || row._id.getTimestamp();
+      return { _id: row._id, status: row.status, superInterest: Boolean(row.isSuper), createdAt, updatedAt: row.respondedAt || createdAt, from: short(row.requester_id), to: short(row.receiver_id) };
+    });
+    const statuses = [...new Set([...INTEREST_STATUSES, ...found.filter((value) => typeof value === "string" && value)])];
+    return ok(res, { items, total, page, limit, statuses });
   }),
 
   // ---- Membership plans ----

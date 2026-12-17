@@ -17,6 +17,8 @@ router.post("/members/:id/password", admin.setMemberPassword);
 router.post("/members/:id/endMembership", admin.endMembership);
 router.delete("/members/:id/photos/:photoId", admin.deleteMemberPhoto);
 router.get("/deletedMembers", admin.getDeletedMembers);
+router.get("/photos", admin.getPhotos);
+router.get("/interests", admin.getInterests);
 
 router.get("/plans", admin.getPlans);
 router.post("/plans", admin.createPlan);

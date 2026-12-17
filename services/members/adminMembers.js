@@ -21,7 +21,7 @@ const STATUSES = {
 const SORTS = { newest: { createdAt: -1 }, oldest: { createdAt: 1 }, active: { lastActiveAt: -1 }, name: { name: 1 } };
 const ROW = "name heartsId email phoneNumber countryCode isVerified kycStatus screenName createdAt lastActiveAt planName memberShipExpiryDate source profilePic.id profilePic.primary photoPrivacy";
 
-async function memberQuery({ status, q, gender, plan, kyc } = {}) {
+async function memberQuery({ status, q, gender, plan, kyc, photo, spotlight } = {}) {
   const query = { ...MEMBERS, ...(Object.hasOwn(STATUSES, status || "") ? STATUSES[status] : {}) };
   const and = [];
   const text = String(q || "").trim().slice(0, 60);
@@ -35,6 +35,9 @@ async function memberQuery({ status, q, gender, plan, kyc } = {}) {
   if (plan === "none") and.push({ memberShipExpiryDate: { $not: { $gt: new Date() } } });
   if (kyc === "verified") and.push({ kycStatus: "verified" });
   if (kyc === "pending") and.push({ kycStatus: { $ne: "verified" } });
+  if (photo === "yes") and.push({ "profilePic.0": { $exists: true } });
+  if (photo === "no") and.push({ "profilePic.0": { $exists: false } });
+  if (spotlight === "active") and.push({ spotlightUntil: { $gt: new Date() } });
   if (gender === "M" || gender === "F") and.push({ _id: { $in: await personalDetailsSchema.distinct("clientID", { gender }) } });
   return and.length ? { ...query, $and: and } : query;
 }
