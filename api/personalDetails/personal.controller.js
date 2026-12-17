@@ -5,6 +5,20 @@ const lifestyleSchema = require("../../schemas/lifestyle.schema");
 const personalDetailsSchema = require("../../schemas/personalDetails.schema");
 const { openPhotos } = require("../../helper_functions/photoAccess");
 const { toCodes } = require("../../helper_functions/lookups");
+const { checkDob } = require("../../helper_functions/ageLimits");
+
+/** Gender and date of birth must be real and old enough; gender is fixed once the profile is verified. */
+const checkIdentity = async (userId, { gender, dob }) => {
+  if (gender === undefined && dob === undefined) return;
+  if (gender !== undefined && gender !== "M" && gender !== "F") throw new Error("Please select your gender.");
+  const current = await personalDetailsSchema.findOne({ clientID: userId }).select("gender dob").lean();
+  if (gender !== undefined && current?.gender && gender !== current.gender) {
+    const account = await userSchema.findById(userId).select("isVerified").lean();
+    if (account?.isVerified) throw new Error("Gender cannot be changed after verification. Please contact support.");
+  }
+  const birthDate = dob === undefined ? current?.dob : dob;
+  if (birthDate !== undefined) checkDob(birthDate, gender || current?.gender);
+};
 
 module.exports = {
   updatePersonalDetails: async (req, res) => {
@@ -17,6 +31,11 @@ module.exports = {
     //     err: "Invalid body. Please try again.",
     //   });
     // }
+    try {
+      await checkIdentity(req.userId, body || {});
+    } catch (err) {
+      return res.status(400).send({ code: "CH400", status: "failed", err: err.message });
+    }
     try {
       let pdObj={
         gender: body?.gender,
@@ -50,6 +69,10 @@ module.exports = {
 
       await personalDetailsSchema.findOneAndUpdate(
         { clientID: req.userId }, await toCodes(pdObj), { upsert: true });
+      // "About me" from registration belongs to the account.
+      if (typeof body.description === "string" && body.description.trim()) {
+        await userSchema.updateOne({ _id: req.userId }, { description: body.description.trim().slice(0, 4000) });
+      }
 
       return res.send({
         code: "CH200",
@@ -102,6 +125,11 @@ module.exports = {
         let updateData = await personalDetailsSchema.updateOne({ "clientID": id }, await toCodes(personalDetailsbody))
       }
       else if (body.section == "critical") {
+        try {
+          await checkIdentity(id, { dob: body?.dob ?? null });
+        } catch (err) {
+          return res.status(400).send({ code: "CH400", status: "failed", err: err.message });
+        }
         let personalDetailsbody = {
           "dob": new Date(body?.dob)
         }

@@ -163,7 +163,8 @@ module.exports = {
     const heartsId = text(req.params.heartsId);
     if (!/^\d{1,9}$/.test(heartsId)) throw new Error("Invalid profile ID. Please try again.");
     const user = await userSchema.findOne({ heartsId: Number(heartsId) }).select("_id").lean();
-    const [filteredProfile] = user ? await getUsers.getListView([user._id], req.userId, "ignoreInterestData") : [];
+    // Someone you declined can still be opened by ID, as you may change your mind. Blocked members stay hidden.
+    const [filteredProfile] = user ? await getUsers.getListView([user._id], req.userId, "ignoreInterestData", false, true) : [];
     if (!filteredProfile) throw new Error("No profile found for this ID. Please try again.");
     return ok(res, { filteredProfile });
   }),

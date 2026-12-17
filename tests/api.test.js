@@ -478,6 +478,48 @@ test("a member without personal details can delete the account", async () => {
   assert.equal(await User.countDocuments({ _id: member.id }), 0);
 });
 
+const yearsAgo = (years, days = 0) => {
+  const date = new Date();
+  date.setUTCFullYear(date.getUTCFullYear() - years);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.getTime();
+};
+
+test("age limits: a man must be 21 and a woman 18, and gender is fixed after verification", async () => {
+  const fresh = await makeMember({ isVerified: false });
+  await Personal.deleteMany({ clientID: fresh.id }); // a member who has just signed up
+  const save = async (body, member = fresh) => (await api("PATCH", "/personalDetails", { token: member.token, body })).status;
+  assert.equal(await save({ gender: "M", dob: yearsAgo(21, 2) }), 400, "a man of 20");
+  assert.equal(await save({ gender: "M", dob: yearsAgo(21) }), 200, "a man who turns 21 today");
+  assert.equal(await save({ dob: yearsAgo(19) }), 400, "the saved gender still counts");
+  assert.equal(await save({ gender: "F", dob: yearsAgo(18, 2) }), 400, "a woman of 17");
+  assert.equal(await save({ gender: "F", dob: yearsAgo(18) }), 200, "a woman of 18");
+  assert.equal(await save({ gender: "M" }), 400, "switching to male with an age of 18");
+  assert.equal(await save({ gender: "X" }), 400);
+  assert.equal(await save({ dob: "not a date" }), 400);
+  assert.equal(await save({ dob: yearsAgo(130) }), 400);
+
+  const verified = await makeMember();
+  assert.equal(await save({ gender: "M" }, verified), 400, "a verified member cannot change gender");
+  assert.equal(await save({ gender: "F" }, verified), 200);
+  assert.equal((await api("PATCH", "/personalDetails/editProfile", { token: verified.token, body: { section: "critical", dob: yearsAgo(10) } })).status, 400);
+});
+
+test("the intro written during registration is saved", async () => {
+  const member = await makeMember();
+  assert.equal((await api("PATCH", "/personalDetails", { token: member.token, body: { description: "  I like to meditate.  " } })).status, 200);
+  assert.equal((await User.findById(member.id).lean()).description, "I like to meditate.");
+});
+
+test("a member you declined can still be opened by profile ID", async () => {
+  const man = await makeMember({}, { gender: "M", dob: new Date(1994, 1, 1) });
+  const woman = await makeMember();
+  assert.equal((await api("POST", "/interest/sendInterest", { token: man.token, body: { targetId: woman.id } })).status, 200);
+  assert.equal((await api("POST", "/interest/updateInterest", { token: woman.token, body: { _id: man.id, status: "reject" } })).status, 200);
+  const { heartsId } = await User.findById(man.id).lean();
+  assert.equal((await api("GET", `/auth/searchByProfileID/${heartsId}`, { token: woman.token })).status, 200);
+});
+
 test("success stories: members send, only approved ones are shown, only admins approve", async () => {
   const member = await makeMember();
   const admin = await makeMember({ role: "admin" });
