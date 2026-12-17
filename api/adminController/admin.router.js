@@ -32,4 +32,21 @@ router.post("/appVersion", admin.updateAppVersion);
 router.post("/triggerNotifications", admin.sendBulkNotifications);
 router.post("/testEmail", admin.testEmail);
 
+// Success stories sent by members: shown in the app once approved here
+const stories = require("../../services/stories/storyService");
+router.get("/successStories", async (req, res) => {
+  try {
+    res.send({ code: "CH200", status: "success", ...(await stories.listForAdmin(req.query)) });
+  } catch (error) {
+    res.status(400).send({ code: "CH400", status: "failed", message: error.message, err: { msg: error.message } });
+  }
+});
+router.patch("/successStories/:id", async (req, res) => {
+  try {
+    res.send({ code: "CH200", status: "success", message: "Story updated", story: await stories.review(req.params.id, req.body?.status) });
+  } catch (error) {
+    res.status(400).send({ code: "CH400", status: "failed", message: error.message, err: { msg: error.message } });
+  }
+});
+
 module.exports = router;

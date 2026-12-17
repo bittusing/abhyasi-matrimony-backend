@@ -477,3 +477,40 @@ test("a member without personal details can delete the account", async () => {
   assert.equal((await api("DELETE", "/auth/deleteProfile", { token: member.token, body: { reasonForDeletion: 2, deletionComment: "Found a match" } })).status, 200);
   assert.equal(await User.countDocuments({ _id: member.id }), 0);
 });
+
+test("success stories: members send, only approved ones are shown, only admins approve", async () => {
+  const member = await makeMember();
+  const admin = await makeMember({ role: "admin" });
+
+  let r = await api("POST", "/stories", { body: { coupleNames: "A & B", story: "x".repeat(40) } });
+  assert.equal(r.status, 401);
+  r = await api("POST", "/stories", { token: member.token, body: { coupleNames: "A & B", story: "too short" } });
+  assert.equal(r.status, 400);
+  r = await api("POST", "/stories", { token: member.token, body: { coupleNames: "Asha & Ravi", story: "We met here and found we share the same path. ".repeat(2), city: "Pune", weddingDate: "2025-02-14" } });
+  assert.equal(r.status, 200);
+  // Sending again while waiting replaces the story instead of adding another
+  r = await api("POST", "/stories", { token: member.token, body: { coupleNames: "Asha & Ravi", story: "Second version of our story, written a little better this time." } });
+  assert.equal(r.status, 200);
+
+  r = await api("GET", "/stories");
+  assert.equal(r.body.data.total, 0);
+
+  r = await api("GET", "/chAdmin/successStories?status=pending", { token: member.token });
+  assert.notEqual(r.status, 200);
+  r = await api("GET", "/chAdmin/successStories?status=pending", { token: admin.token });
+  assert.equal(r.body.total, 1);
+  const story = r.body.items[0];
+  assert.match(story.story, /Second version/);
+  assert.equal(story.member.heartsId > 0, true);
+
+  r = await api("PATCH", `/chAdmin/successStories/${story._id}`, { token: member.token, body: { status: "approved" } });
+  assert.notEqual(r.status, 200);
+  r = await api("PATCH", `/chAdmin/successStories/${story._id}`, { token: admin.token, body: { status: "approved" } });
+  assert.equal(r.status, 200);
+
+  r = await api("GET", "/stories");
+  assert.equal(r.body.data.total, 1);
+  const shown = r.body.data.items[0];
+  assert.equal(shown.coupleNames, "Asha & Ravi");
+  assert.equal(shown.clientID, undefined, "who sent it stays private");
+});
