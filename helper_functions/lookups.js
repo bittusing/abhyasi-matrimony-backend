@@ -12,8 +12,15 @@ async function cached(key, load) {
   if (hit && hit.expires > Date.now()) return hit.value;
   // Store the promise, so that many requests at once cause only one query.
   const value = Promise.resolve(load()); // a real promise: a database query object would run again for every reader
-  cache.set(key, { value, expires: Date.now() + TTL });
-  value.catch(() => cache.delete(key));
+  const entry = { value, expires: Date.now() + TTL };
+  if (hit?.ready) {
+    // Answer with the old options while the new ones load: nobody waits for the reload.
+    hit.expires = Date.now() + TTL;
+    value.then(() => cache.get(key) === hit && cache.set(key, { ...entry, ready: true }), () => undefined);
+    return hit.value;
+  }
+  cache.set(key, entry);
+  value.then(() => (entry.ready = true), () => cache.get(key) === entry && cache.delete(key));
   return value;
 }
 

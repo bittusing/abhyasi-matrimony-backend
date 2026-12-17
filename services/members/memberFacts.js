@@ -44,13 +44,44 @@ async function load(gender) {
   });
 }
 
-function getFacts(gender) {
-  const hit = sets.get(gender);
-  if (hit && hit.expires > Date.now()) return hit.value;
+// After its minute a set is still answered with for up to this long while the new one loads in the background,
+// so nobody waits for the reload. Changes that must show at once call clearFacts().
+const STALE_FOR = 10 * 60 * 1000;
+
+function fetchSet(gender) {
   const value = load(gender); // the promise is kept, so that many requests at once load it only once
-  sets.set(gender, { value, expires: Date.now() + TTL });
-  value.catch(() => sets.delete(gender));
-  return value;
+  const entry = { value, expires: Date.now() + TTL, ready: false };
+  sets.set(gender, entry);
+  value.then(
+    () => {
+      entry.ready = true;
+    },
+    () => sets.get(gender) === entry && sets.delete(gender),
+  );
+  return entry;
 }
 
-module.exports = { getFacts, clearFacts: () => sets.clear() };
+function getFacts(gender) {
+  const hit = sets.get(gender);
+  const now = Date.now();
+  if (hit && hit.expires > now) return hit.value;
+  if (TTL > 0 && hit?.ready && hit.expires + STALE_FOR > now) {
+    if (!hit.refreshing) {
+      hit.refreshing = true;
+      const next = load(gender);
+      next.then(
+        () => sets.get(gender) === hit && sets.set(gender, { value: next, expires: Date.now() + TTL, ready: true }),
+        () => {
+          hit.refreshing = false; // the next request tries again
+        },
+      );
+    }
+    return hit.value;
+  }
+  return fetchSet(gender).value;
+}
+
+/** Loads both sets, so that the first member after a restart does not wait for them. */
+const warmFacts = () => Promise.all(["M", "F"].map(getFacts));
+
+module.exports = { getFacts, warmFacts, clearFacts: () => sets.clear() };
