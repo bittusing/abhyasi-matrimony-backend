@@ -3,9 +3,11 @@ const userSchema = require("../../schemas/user.schema");
 const familySchema = require("../../schemas/familyDetails.schema");
 const lifestyleSchema = require("../../schemas/lifestyle.schema");
 const interestSchema = require("../../schemas/interest.schema");
+const partnerPreferenceSchema = require("../../schemas/partnerPreference.schema");
 const personalDetailsSchema = require("../../schemas/personalDetails.schema");
 const membershipService = require("../membership/membershipService");
 const { getLookupMaps, placeLabels } = require("../../helper_functions/lookups");
+const { describeWishes, commonGround } = require("./lookingFor");
 const { photosFor } = require("../../helper_functions/photoAccess");
 const { displayName } = require("../../helper_functions/profileLabels");
 
@@ -51,7 +53,7 @@ function compare(me, them, myLifestyle, theirLifestyle, label) {
 async function getProfileDetail(viewerId, targetId) {
   if (!mongoose.isValidObjectId(targetId)) throw new Error("This profile was not found.");
   const own = String(viewerId) === String(targetId);
-  const [target, viewer, family, lifestyle, them, me, myLifestyle, sentInterest, receivedInterest, lookup] = await Promise.all([
+  const [target, viewer, family, lifestyle, them, me, myLifestyle, sentInterest, receivedInterest, preference, lookup] = await Promise.all([
     userSchema.findById(targetId).select("-password -visitors -shortlistedProfiles -ignoreList -unlockedProfiles -kycData").lean(),
     userSchema.findById(viewerId).select("shortlistedProfiles ignoreList blockList unlockedProfiles contactSharedWith memberShipExpiryDate planBenefits.flags").lean(),
     familySchema.findOne({ clientID: targetId }).lean(),
@@ -61,6 +63,7 @@ async function getProfileDetail(viewerId, targetId) {
     lifestyleSchema.findOne({ clientID: viewerId }).lean(),
     interestSchema.findOne({ requester_id: viewerId, receiver_id: targetId }).select("status isSuper").lean(),
     interestSchema.findOne({ requester_id: targetId, receiver_id: viewerId }).select("status isSuper").lean(),
+    partnerPreferenceSchema.findOne({ clientID: targetId }).lean(),
     getLookupMaps(),
   ]);
   if (!target) throw new Error("This profile is no longer available.");
@@ -116,6 +119,7 @@ async function getProfileDetail(viewerId, targetId) {
       ...photosFor(target, { id: String(viewerId), photosFrom: new Set(seesPhotos ? [String(targetId)] : []) }),
       clientID: target._id,
       isUnlocked,
+      photoRequested: includes(target.photoRequests, viewerId),
       contactSharedWithMe,
       contactSharedByMe: includes(viewer?.contactSharedWith, targetId),
       canShareContact: membershipService.hasBenefit(viewer, "contactSharing"),
@@ -211,6 +215,8 @@ async function getProfileDetail(viewerId, targetId) {
   const matchData = compare(me || {}, place, myLifestyle, lifestyle, label);
   return {
     ...data,
+    inCommon: own ? [] : commonGround(me, place, myLifestyle, lifestyle, label, home.city),
+    lookingFor: await describeWishes(preference, me, myLifestyle),
     matchData,
     matchPercentage: ((matchData.filter(({ isMatched }) => isMatched).length / matchData.length) * 100).toFixed(0),
   };

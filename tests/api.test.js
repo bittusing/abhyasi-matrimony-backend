@@ -392,6 +392,30 @@ test("contact sharing opens the contact for one member, without using a contact 
   assert.deepEqual((await User.findById(man.id).lean()).contactSharedWith, []);
 });
 
+test("profile page: what the member looks for, what both share, previews and photo requests", async () => {
+  const man = await makeMember({}, { gender: "M", dob: new Date(1995, 0, 1), height: 70, religion: "hin", motherTongue: "hindi", income: 3 });
+  const woman = await makeMember({}, { religion: "hin", motherTongue: "hindi" });
+  await schema("partnerPreference").create({ clientID: woman.id, religion: ["hin", "jai"], height: { min: 66, max: 72 }, age: { min: 18, max: 70 }, income: { min: 8 } });
+  const open = (more = "") => api("GET", `/dashboard/getDetailView1/${woman.id}${more}`, { token: man.token }).then(({ body }) => body.data);
+  const visitors = async () => { await new Promise((resolve) => setTimeout(resolve, 80)); return (await User.findById(woman.id).lean()).visitors.length; };
+
+  const preview = await open("?preview=1");
+  assert.equal(await visitors(), 0, "a preview is not a visit");
+  assert.deepEqual(preview.lookingFor.map(({ label, value, isMatched }) => [label, value, isMatched]), [["Height", `5'6" to 6'0"`, true], ["Religion", "Hindu, Jain", true], ["Income", "Rs. 10 - 15 Lakh or more", false]], "an age of 18 to 70 asks for nothing");
+  assert.ok(preview.inCommon.includes("Hindi"), JSON.stringify(preview.inCommon));
+  await open();
+  assert.equal(await visitors(), 1);
+
+  const ask = () => api("POST", "/dashboard/requestPhoto", { token: man.token, body: { targetId: woman.id } });
+  assert.equal((await ask()).status, 200);
+  await ask();
+  assert.equal((await open()).miscellaneous.photoRequested, true);
+  const mine = async () => (await api("GET", "/personalDetails/getUserProfileData", { token: woman.token })).body.data.miscellaneous.photoRequests;
+  assert.equal(await mine(), 1);
+  await photoOf(woman);
+  assert.equal(await mine(), 0, "answered by adding a photo");
+});
+
 test("labels from older apps are saved as codes", async () => {
   const member = await makeMember();
   const details = { maritalStatus: "Never married", religion: "Hindu", employed_in: "pvtSct", motherTongue: "hindi" };

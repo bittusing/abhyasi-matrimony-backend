@@ -35,6 +35,7 @@ const {
   getContactsSharedByMe,
   shareContact,
   startSpotlight,
+  requestPhoto,
 } = require("./dashboard.controller");
 const { protectedRoute } = require("../../middlewares/auth");
 
@@ -43,6 +44,7 @@ router.post("/matchFilters", protectedRoute, getMatchFilters);
 router.get("/contactsSharedWithMe", protectedRoute, getContactsSharedWithMe);
 router.get("/contactsSharedByMe", protectedRoute, getContactsSharedByMe);
 router.post("/shareContact", protectedRoute, shareContact);
+router.post("/requestPhoto", protectedRoute, requestPhoto);
 router.post("/spotlight", protectedRoute, startSpotlight);
 router.get("/getAcceptanceProfiles/:type", protectedRoute, getAcceptanceData);
 router.get("/activityCounts", protectedRoute, getActivityCounts);

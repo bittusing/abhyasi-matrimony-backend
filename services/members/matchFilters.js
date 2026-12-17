@@ -228,4 +228,4 @@ async function describeFilters(members, chosen, viewer, everybody) {
 
 const describeChips = (viewer) => smartOptions(viewer, ({ chip }) => chip);
 
-module.exports = { cleanFilters, tester, describeFilters, describeChips, castGroupsOf, hasPhoto, within, FILTERS, isChosen, passes };
+module.exports = { cleanFilters, tester, describeFilters, describeChips, castGroupsOf, hasPhoto, within, FILTERS, RANGES, isChosen, passes };

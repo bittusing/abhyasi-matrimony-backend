@@ -231,7 +231,7 @@ module.exports = {
     try {
       let id = req.userId;
       const [userData, familyData, lifeStyleData, personalDetailsData] = await Promise.all([
-        userSchema.findById(id).select("name heartsId profilePic photoPrivacy description email phoneNumber alternateEmail altMobileNumber landline").lean(),
+        userSchema.findById(id).select("name heartsId profilePic photoPrivacy photoRequests description email phoneNumber alternateEmail altMobileNumber landline").lean(),
         familySchema.findOne({ clientID: id }).lean(),
         lifestyleSchema.findOne({ clientID: id }).lean(),
         personalDetailsSchema.findOne({ clientID: id }).lean(),
@@ -244,7 +244,8 @@ module.exports = {
           "city":personalDetailsData?.city,
           "heartsId":userData?.heartsId,
           "profilePic": openPhotos(userData),
-          "photoPrivacy": userData?.photoPrivacy || "all"
+          "photoPrivacy": userData?.photoPrivacy || "all",
+          "photoRequests": userData?.photoRequests?.length || 0
         },
         "basic": {
           "cast": personalDetailsData?.cast,

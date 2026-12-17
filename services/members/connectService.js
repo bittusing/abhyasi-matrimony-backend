@@ -70,4 +70,13 @@ async function shareContact(userId, targetId, share) {
   if (modifiedCount) void sendNotificationToUser(targetId, "Contact shared with you!", "A member has shared their phone number with you. Open the app to see it.");
 }
 
-module.exports = { makeSuper, startSpotlight, shareContact };
+/** Asks a member without a visible photo to show one. Asking again changes nothing. */
+async function requestPhoto(userId, targetId) {
+  if (typeof targetId !== "string" || !mongoose.isValidObjectId(targetId) || targetId === String(userId)) throw new Error("This profile was not found.");
+  const own = String(userId);
+  const { matchedCount, modifiedCount } = await userSchema.updateOne({ _id: targetId, isVerified: true, blockList: { $ne: own } }, { $addToSet: { photoRequests: own } });
+  if (!matchedCount) throw new Error("This profile is not available.");
+  if (modifiedCount) void sendNotificationToUser(targetId, "Photo request", "A member would like to see your photo. Add one to get more replies.");
+}
+
+module.exports = { requestPhoto, makeSuper, startSpotlight, shareContact };

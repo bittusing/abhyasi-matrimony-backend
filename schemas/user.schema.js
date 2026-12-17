@@ -101,6 +101,11 @@ const userSchema = new mongoose.Schema({
     default: 'all'
   },
   spotlightUntil: Date,
+  // Members who asked to see a photo, until one is added or opened
+  photoRequests: {
+    type: [String],
+    default: []
+  },
   screenName: {
     type: String
   },
@@ -134,6 +139,7 @@ userSchema.index({ isVerified: 1, createdAt: -1 });
 userSchema.index({ blockList: 1 });
 userSchema.index({ visitors: 1 });
 userSchema.index({ contactSharedWith: 1 });
+userSchema.index({ photoRequests: 1 });
 userSchema.index({ fcmToken: 1 }, { sparse: true });
 userSchema.index({ memberShipExpiryDate: 1 });
 const User = mongoose.model('User', userSchema);

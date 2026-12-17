@@ -40,7 +40,7 @@ module.exports = {
       const fileName = await s3Upload(await preparePhoto(req.file), process.env.DP_BUCKET_NAME);
       const id = String(Date.now());
       if (replaced.length) await userSchema.updateOne({ _id: req.userId }, { $pull: { profilePic: { primary: true } } });
-      await userSchema.updateOne({ _id: req.userId }, { $push: { profilePic: { s3Link: fileName, id, primary } } });
+      await userSchema.updateOne({ _id: req.userId }, { $push: { profilePic: { s3Link: fileName, id, primary } }, $set: { photoRequests: [] } });
       for (const { s3Link } of replaced) s3Delete(s3Link, process.env.DP_BUCKET_NAME).catch((error) => console.error("Could not delete the old photo:", error.message));
       const [photo] = openPhotos({ ...user, profilePic: [{ id }] });
       return res.send({ code: "CH200", status: "success", fileName, id: photo.id });
@@ -71,7 +71,7 @@ module.exports = {
     try {
       const { photoPrivacy } = req.body;
       if (typeof photoPrivacy !== "string" || !Object.hasOwn(PRIVACY, photoPrivacy)) throw new Error("Please choose who can see your photos.");
-      await userSchema.updateOne({ _id: req.userId }, { photoPrivacy });
+      await userSchema.updateOne({ _id: req.userId }, { photoPrivacy, ...(photoPrivacy === "all" ? { photoRequests: [] } : {}) });
       clearFacts();
       return res.send({ code: "CH200", status: "success", message: "Photo privacy saved.", photoPrivacy });
     } catch (error) {

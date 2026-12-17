@@ -13,7 +13,7 @@ const notificationService = require("../../helper_functions/notification");
 const paymentService = require("../../services/payment/paymentService");
 const membershipService = require("../../services/membership/membershipService");
 const { findMatches, getMatchFilters } = require("../../services/members/matchService");
-const { startSpotlight, shareContact } = require("../../services/members/connectService");
+const { startSpotlight, shareContact, requestPhoto } = require("../../services/members/connectService");
 const { openPhotos } = require("../../helper_functions/photoAccess");
 const { getActivityList, getActivityCounts } = require("../../services/members/activityService");
 const { getProfileDetail, recordVisit } = require("../../services/members/profileDetailService");
@@ -65,6 +65,8 @@ module.exports = {
     const targetId = req.params.target_id;
     const data = await getProfileDetail(req.userId, targetId);
     res.send({ code: "CH200", status: "success", data });
+    // The website loads the next profile before somebody slides to it. That is not a visit yet.
+    if (req.query?.preview === "1") return;
     // The member does not have to wait for this.
     recordVisit(req.userId, targetId)
       .then((isFirstVisit) => isFirstVisit && notificationService.sendNotificationToUser(targetId, "Profile viewed!", "Someone visited your profile. Find out who's interested in you!"))
@@ -156,6 +158,11 @@ module.exports = {
     return ok(res, share ? "Your contact details are shared with this member." : "Your contact details are no longer shared.", { shared: share });
   }),
 
+  requestPhoto: handle(async (req, res) => {
+    await requestPhoto(req.userId, req.body.targetId);
+    return ok(res, "Photo request sent.");
+  }),
+
   startSpotlight: handle(async (req, res) => {
     const { spotlightUntil, left } = await startSpotlight(req.userId);
     return ok(res, "You are in the spotlight for 24 hours.", { spotlightUntil, spotlightsLeft: left });
@@ -178,6 +185,7 @@ module.exports = {
           "heartsId": userData?.heartsId,
           "profilePic": openPhotos(userData),
           "photoPrivacy": userData?.photoPrivacy || "all",
+          "photoRequests": userData?.photoRequests?.length || 0,
           "clientID": userData?._id
         },
         "basic": {

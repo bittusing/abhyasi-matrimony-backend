@@ -14,11 +14,12 @@ const setOf = (ids) => new Set((ids || []).map(String));
 
 /** What the signed-in member has done so far. Decides who they see and how each card looks. */
 async function getViewer(userId) {
-  const [user, sent, received, sharedBy] = await Promise.all([
+  const [user, sent, received, sharedBy, photoAsked] = await Promise.all([
     userSchema.findById(userId).select("blockList ignoreList shortlistedProfiles memberShipExpiryDate").lean(),
     interestSchema.find({ requester_id: userId }).select("-_id receiver_id status isSuper").lean(),
     interestSchema.find({ receiver_id: userId }).select("-_id requester_id status isSuper").lean(),
     userSchema.distinct("_id", { contactSharedWith: String(userId) }),
+    userSchema.distinct("_id", { photoRequests: String(userId) }),
   ]);
   const accepted = sent.filter(({ status }) => status === "accept").map(({ receiver_id }) => receiver_id);
   return {
@@ -27,12 +28,14 @@ async function getViewer(userId) {
     ignored: setOf(user?.ignoreList),
     shortlisted: setOf(user?.shortlistedProfiles),
     sentInterests: new Map(sent.map(({ receiver_id, status }) => [String(receiver_id), status])),
+    receivedInterests: new Map(received.map(({ requester_id, status }) => [String(requester_id), status])),
     superSent: setOf(sent.filter(({ isSuper }) => isSuper).map(({ receiver_id }) => receiver_id)),
     superReceived: setOf(received.filter(({ isSuper, status }) => isSuper && status === "new").map(({ requester_id }) => requester_id)),
     declined: setOf(received.filter(({ status }) => status === "reject").map(({ requester_id }) => requester_id)),
     // Members whose photos the viewer may see even when they are private
     photosFrom: setOf([...received.map(({ requester_id }) => requester_id), ...accepted, ...sharedBy]),
     contactSharedBy: setOf(sharedBy),
+    photoAsked: setOf(photoAsked),
     isMembershipActive: membershipService.isActive(user),
   };
 }
@@ -62,8 +65,10 @@ async function getCards(ids, viewer) {
       isPaid: membershipService.isActive(account),
       isVerified: account.kycStatus === "verified",
       goldBadge: membershipService.hasBenefit(account, "goldBadge"),
+      photoRequested: viewer.photoAsked.has(id),
       isSpotlight: new Date(account.spotlightUntil || 0) > new Date(),
       sentInterest: viewer.sentInterests.get(id) || null,
+      receivedInterest: viewer.receivedInterests.get(id) || null,
       isSuperSent: viewer.superSent.has(id),
       isSuperReceived: viewer.superReceived.has(id),
       isIgnored: viewer.ignored.has(id),

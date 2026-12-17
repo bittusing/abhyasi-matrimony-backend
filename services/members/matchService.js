@@ -141,6 +141,18 @@ function sortMembers(members, name, viewer) {
     .map(({ member }) => member);
 }
 
+/** Marks members who fit everything in the viewer's partner preference, when it asks for enough to mean something. */
+async function markCompatible(cards, viewer) {
+  if (!cards.length) return;
+  const wishes = cleanFilters(await partnerPreferenceSchema.findOne({ clientID: viewer.id }).lean());
+  if (Object.keys(wishes).length < 4) return;
+  const fits = tester(wishes, viewer);
+  const ids = new Set(cards.map(({ clientID }) => String(clientID)));
+  const facts = await getFacts(viewer.details.gender === "M" ? "F" : "M");
+  const compatible = new Set(facts.filter((member) => ids.has(member.id) && fits(member)).map(({ id }) => id));
+  for (const card of cards) card.isCompatible = compatible.has(String(card.clientID));
+}
+
 const listName = (name) => (Object.hasOwn(LISTS, name || "") ? name : "all");
 
 /** Top profiles are part of a plan. */
@@ -173,7 +185,9 @@ async function findMatches(userId, list, { page, limit, q, filters: given } = {}
   const start = (number - 1) * size;
   // Whoever was ignored or blocked since page 1 is left out here, so that nobody is skipped or shown twice.
   const shown = ids.slice(start, start + size).filter((id) => !viewer.ignored.has(id) && !viewer.blocked.has(id) && !viewer.declined.has(id));
-  return { filteredProfiles: await getCards(shown, viewer), total: ids.length, page: number, hasMore: start + size < ids.length, ...(number === 1 && paged ? { chips: describeChips(viewer) } : {}) };
+  const cards = await getCards(shown, viewer);
+  if (name !== "daily") await markCompatible(cards, viewer); // daily picks all fit
+  return { filteredProfiles: cards, total: ids.length, page: number, hasMore: start + size < ids.length, ...(number === 1 && paged ? { chips: describeChips(viewer) } : {}) };
 }
 
 /** The options of "Refine Matches" for one list, with the number of members behind each. */

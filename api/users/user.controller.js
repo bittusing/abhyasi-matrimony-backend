@@ -137,7 +137,7 @@ module.exports = {
     const [user, personal] = await Promise.all([
       userSchema
         .findById(req.userId)
-        .select("-password -role -fcmToken -visitors -shortlistedProfiles -ignoreList -blockList -unlockedProfiles -contactSharedWith -kycData -profilePic._id -__v")
+        .select("-password -role -fcmToken -visitors -shortlistedProfiles -ignoreList -blockList -unlockedProfiles -contactSharedWith -photoRequests -kycData -profilePic._id -__v")
         .lean(),
       personalDetailsSchema.findOne({ clientID: req.userId }).select("gender").lean(),
     ]);
