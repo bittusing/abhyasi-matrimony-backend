@@ -20,16 +20,19 @@ async function makeSuper(userId, targetId) {
   if (current?.isSuper) return { already: true };
   if (current && current.status !== "new") throw new Error("This member has already answered your interest.");
 
+  // Claim the interest first: of several quick presses only one goes on to spend from the plan.
+  const before = await interestSchema.findOneAndUpdate(pair, { $setOnInsert: { status: "new", isSuper: true, timeStamp: new Date() } }, { upsert: true, new: false }).lean();
+  if (before) {
+    const { modifiedCount } = await interestSchema.updateOne({ ...pair, status: "new", isSuper: { $ne: true } }, { isSuper: true, timeStamp: new Date() });
+    if (!modifiedCount) return { already: true };
+  }
+
   const spent = await membershipService.spend(userId, "superInterests");
   if (!spent) {
-    if (await interestSchema.exists({ ...pair, isSuper: true })) return { already: true }; // pressed twice
+    // Nothing left in the plan: undo the claim, and send nothing that was not there before.
+    if (before) await interestSchema.updateOne(pair, { isSuper: false });
+    else await interestSchema.deleteOne({ ...pair, status: "new", isSuper: true });
     throw await notAllowed(userId, { withoutPlan: "You need a membership plan to send a Super Interest.", used: "You have used all the Super Interests in your plan." });
-  }
-  await interestSchema.updateOne(pair, { $setOnInsert: { status: "new", timeStamp: new Date() } }, { upsert: true });
-  const { modifiedCount } = await interestSchema.updateOne({ ...pair, status: "new", isSuper: { $ne: true } }, { isSuper: true, timeStamp: new Date() });
-  if (!modifiedCount) {
-    await userSchema.updateOne({ _id: userId }, { $inc: { "balances.superInterests": 1 } }); // nothing changed: give it back
-    return { already: true };
   }
   return { superInterestsLeft: spent.balances.superInterests };
 }
