@@ -39,15 +39,20 @@ async function loadLists(userId, names) {
   ]);
   const isWaitingSuper = ({ isSuper, status }) => Number(Boolean(isSuper) && status === "new");
   const latest = (a, b) => new Date(b.respondedAt || b.timeStamp) - new Date(a.respondedAt || a.timeStamp);
+  // When the interest was sent, or answered: the app shows it on the card ("Interest Received on 16 Dec").
+  const at = ({ status, timeStamp, respondedAt }) => (status === "new" ? timeStamp : respondedAt || timeStamp);
   const interests = {
-    sent: sent.sort(latest).map(({ receiver_id, status }) => ({ id: String(receiver_id), status })),
+    sent: sent.sort(latest).map((each) => ({ id: String(each.receiver_id), status: each.status, at: at(each) })),
     // Super Interests stay on top until they are answered.
-    received: received.sort((a, b) => isWaitingSuper(b) - isWaitingSuper(a) || latest(a, b)).map(({ requester_id, status }) => ({ id: String(requester_id), status })),
+    received: received.sort((a, b) => isWaitingSuper(b) - isWaitingSuper(a) || latest(a, b)).map((each) => ({ id: String(each.requester_id), status: each.status, at: at(each) })),
   };
+  const dates = {};
 
   const result = {};
   for (const { name, field, from, status, keepBlocked, keepDeclined } of lists) {
-    const ids = field ? newestFirst(user?.[field]) : from === "shared" ? [...viewer.contactSharedBy] : interests[from].filter((each) => each.status === status).map(({ id }) => id);
+    const matching = from && from !== "shared" ? interests[from].filter((each) => each.status === status) : [];
+    if (matching.length) dates[name] = new Map(matching.map(({ id, at: when }) => [id, when]));
+    const ids = field ? newestFirst(user?.[field]) : from === "shared" ? [...viewer.contactSharedBy] : matching.map(({ id }) => id);
     result[name] = [...new Set(ids)].filter((id) => (keepBlocked || !viewer.blocked.has(id)) && (keepDeclined || !viewer.declined.has(id)));
   }
 
@@ -61,12 +66,12 @@ async function loadLists(userId, names) {
     const visible = new Set(accounts.map(({ _id }) => String(_id)).filter((id) => withDetails.has(id)));
     for (const name of names) result[name] = result[name].filter((id) => visible.has(id));
   }
-  return { viewer, ids: result };
+  return { viewer, ids: result, dates };
 }
 
 /** One list with its cards. With `page` only that page is loaded; `total` always counts the whole list. */
 async function getActivityList(userId, name, { page, limit } = {}) {
-  const [{ viewer, ids }, seen] = await Promise.all([
+  const [{ viewer, ids, dates }, seen] = await Promise.all([
     loadLists(userId, [name]),
     notificationSchema.findOne({ clientID: userId, type: LISTS[name].type }).select("ids").lean(),
   ]);
@@ -75,8 +80,11 @@ async function getActivityList(userId, name, { page, limit } = {}) {
   const size = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
   const start = page === undefined ? 0 : (Math.max(1, parseInt(page, 10) || 1) - 1) * size;
   const shown = page === undefined ? all : all.slice(start, start + size);
+  const profiles = await getCards(shown, viewer);
+  const when = dates[name];
+  if (when) for (const card of profiles) if (when.get(String(card.clientID))) card.actionAt = when.get(String(card.clientID));
   return {
-    profiles: await getCards(shown, viewer),
+    profiles,
     total: all.length,
     hasMore: start + shown.length < all.length,
     notificationCount: all.filter((id) => !seenIds.has(id)).length,
