@@ -1,4 +1,5 @@
 const { getLookupMaps, getStateMap, getCityMap } = require("./lookups");
+const { INDIA, incomeLabel } = require("./money");
 
 /** Members see "R Sharma", never the full name, until they unlock the contact. Single names stay private. */
 function displayName(name) {
@@ -7,8 +8,11 @@ function displayName(name) {
   return `${words[0][0].toUpperCase()} ${words[words.length - 1]}`;
 }
 
-/** Adds readable labels for the codes stored in personal details. Changes the given objects. */
-async function addLabels(items) {
+/**
+ * Adds readable labels for the codes stored in personal details. Changes the given objects.
+ * `viewerAbroad`: the income is shown in dollars to members abroad and in rupees to members in India.
+ */
+async function addLabels(items, { viewerAbroad } = {}) {
   if (!items.length) return items;
   const unique = (key) => [...new Set(items.map((item) => item[key]).filter(Boolean))];
   const mapsOf = async (keys, load) => new Map(await Promise.all(keys.map(async (key) => [key, await load(key)])));
@@ -20,8 +24,8 @@ async function addLabels(items) {
       caste: label("casts", item.cast),
       city: cities.get(item.state)?.get(String(item.city)),
       state: states.get(item.country)?.get(String(item.state)),
-      // Members outside India choose their income in dollars
-      income: label(item.country && item.country !== "Ind_101" && lookup.usdIncome ? "usdIncome" : "income", item.income),
+      // Members outside India choose their income in dollars; each viewer sees it in their own currency
+      income: incomeLabel(item.income, { inUsdList: Boolean(item.country && item.country !== INDIA && lookup.usdIncome), viewerAbroad, lookup }),
       occupation: label("occupation", item.occupation),
       qualification: label("qualification", item.education?.qualification),
       maritalStatus: label("maritalStatus", item.maritalStatus),

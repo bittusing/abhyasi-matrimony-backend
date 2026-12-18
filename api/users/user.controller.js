@@ -11,6 +11,8 @@ const { deleteMember } = require("../../services/members/deleteMember");
 const { triggerSMS } = require("../../helper_functions/sendSMS");
 const { sendEmail } = require("../../helper_functions/sendEmail");
 const getUsers = require("../../helper_functions/getUsers");
+const { PRIVACY_FIELDS } = require("../../helper_functions/privacyRules");
+const { canSeeProfile } = require("../../services/members/privacy");
 
 /** The member number shown as ABH-…, made from the last six characters of the id. */
 const heartsIdOf = (id) => parseInt(id.toString().slice(-6), 16);
@@ -162,7 +164,8 @@ module.exports = {
   searchByProfileID: handle(async (req, res) => {
     const heartsId = text(req.params.heartsId);
     if (!/^\d{1,9}$/.test(heartsId)) throw new Error("Invalid profile ID. Please try again.");
-    const user = await userSchema.findOne({ heartsId: Number(heartsId) }).select("_id").lean();
+    const found = await userSchema.findOne({ heartsId: Number(heartsId) }).select(`_id ${PRIVACY_FIELDS}`).lean();
+    const user = found && (await canSeeProfile(req.userId, found)) ? found : null; // hidden, incognito or "criteria"
     // Someone you declined can still be opened by ID, as you may change your mind. Blocked members stay hidden.
     const [filteredProfile] = user ? await getUsers.getListView([user._id], req.userId, "ignoreInterestData", false, true) : [];
     if (!filteredProfile) throw new Error("No profile found for this ID. Please try again.");

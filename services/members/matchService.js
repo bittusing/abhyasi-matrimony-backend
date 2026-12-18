@@ -7,6 +7,7 @@ const { getViewer, getCards } = require("../../helper_functions/getUsers");
 const { getLookupMaps, getStateMap, getCityMap } = require("../../helper_functions/lookups");
 const { addLabels, displayName } = require("../../helper_functions/profileLabels");
 const { getFacts } = require("./memberFacts");
+const { criteriaTest } = require("./privacy");
 const { addGunas, rankByGunas } = require("../astro/astroService");
 const { FILTERS, isChosen, passes, cleanFilters, tester, describeFilters, describeChips, castGroupsOf, hasPhoto, within } = require("./matchFilters");
 
@@ -122,7 +123,10 @@ async function getCandidates(viewer, name, q, filters) {
   const usualOnly = !filters.maritalStatus && !wishes.maritalStatus;
   const fitsWishes = top ? (member) => !wishes.maritalStatus || wishes.maritalStatus.includes(member.maritalStatus) : tester(wishes, viewer);
 
-  let members = facts.filter((member) => !hidden.has(member.id) && (!joinedWithin || within(member.createdAt, joinedWithin)) && fitsWishes(member));
+  // Privacy: hidden and incognito members are never listed; "criteria" members only for those who fit them.
+  const listed = facts.filter((member) => member.visibility !== "hidden" && member.visibility !== "incognito");
+  const fitsThem = await (await criteriaTest(viewer.id))(listed);
+  let members = listed.filter((member) => !hidden.has(member.id) && (!joinedWithin || within(member.createdAt, joinedWithin)) && fitsWishes(member) && fitsThem(member));
   const isUsual = (member) => usual.includes(member.maritalStatus);
   if (top) members = pickTop(members.filter((member) => wishes.maritalStatus || isUsual(member)), wishes, viewer);
   members = await matchingWords(members, q);

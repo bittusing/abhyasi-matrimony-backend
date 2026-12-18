@@ -165,7 +165,7 @@ test("contact details stay hidden until unlocked", async () => {
 });
 
 test("features that are not built yet are hidden from members", () => {
-  const shown = membership.toPublicPlan({ ...plan, counts: { contactViews: 3, kundliMatches: 5 } });
+  const shown = membership.toPublicPlan({ ...plan, counts: { contactViews: 3, maskedCalls: 5 } });
   assert.deepEqual(shown.features, ["3 Contact views", "Unlimited chat", "Profile visitors", "Gold badge"]);
 });
 

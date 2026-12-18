@@ -6,6 +6,7 @@ const membershipService = require("../../services/membership/membershipService")
 const { getViewer } = require("../../helper_functions/getUsers");
 const { photosFor, primaryPhotoId } = require("../../helper_functions/photoAccess");
 const { displayName } = require("../../helper_functions/profileLabels");
+const { isHidden, isInvisible } = require("../../helper_functions/privacyRules");
 
 const MAX_LENGTH = 4000;
 const idOf = (value) => new mongoose.Types.ObjectId(String(value));
@@ -18,8 +19,8 @@ const between = (a, b) => ({ $or: [{ sender_id: idOf(a), receiver_id: idOf(b) },
 async function checkChatAccess(senderId, receiverId) {
   if (!mongoose.isValidObjectId(receiverId) || String(senderId) === String(receiverId)) throw new Error("This member was not found.");
   const [sender, receiver, started] = await Promise.all([
-    userSchema.findById(senderId).select("memberShipExpiryDate planBenefits.flags blockList").lean(),
-    userSchema.findById(receiverId).select("isVerified blockList").lean(),
+    userSchema.findById(senderId).select("memberShipExpiryDate planBenefits.flags blockList hiddenUntil").lean(),
+    userSchema.findById(receiverId).select("isVerified blockList profileVisibility hiddenUntil memberShipExpiryDate planBenefits.flags").lean(),
     chatInitiationSchema.exists({ $or: [{ initiator_id: senderId, receiver_id: receiverId }, { initiator_id: receiverId, receiver_id: senderId }] }),
   ]);
   if (!sender) throw new Error("User not found");
@@ -28,7 +29,9 @@ async function checkChatAccess(senderId, receiverId) {
 
   if (!receiver || !receiver.isVerified || blocks(receiver, senderId)) return no("unavailable");
   if (blocks(sender, receiverId)) return no("blocked");
+  if (isHidden(sender)) return no("hidden");
   if (started) return { canChat: true, alreadyInitiated: true };
+  if (isInvisible(receiver)) return no("unavailable");
   if (!membershipService.isActive(sender)) return no("membership_expired");
   if (!membershipService.hasBenefit(sender, "chat")) return no("not_in_plan");
   return { canChat: true, alreadyInitiated: false };
@@ -37,6 +40,7 @@ async function checkChatAccess(senderId, receiverId) {
 const REASONS = {
   unavailable: "This member is not available for chat.",
   blocked: "You have blocked this member. Unblock them to chat.",
+  hidden: "Your profile is hidden. Unhide it in Settings to send messages.",
   not_in_plan: "Chat is not included in your plan. Please upgrade to chat.",
   membership_expired: "You need a membership plan to start a chat.",
 };

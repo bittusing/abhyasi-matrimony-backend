@@ -1,3 +1,5 @@
+const mongoose = require("mongoose");
+const Interest = require("../../schemas/interest.schema");
 const chatService = require("./chat.service");
 
 module.exports = {
@@ -35,6 +37,23 @@ module.exports = {
 
       // Mark messages as read
       await chatService.markAsRead(otherUserId, userId);
+
+      // The interest between the two, shown in the chat as small cards ("They sent interest", "You accepted…")
+      if (Number(page) === 1 && mongoose.isValidObjectId(otherUserId)) {
+        const interest = await Interest.findOne({
+          $or: [
+            { requester_id: userId, receiver_id: otherUserId },
+            { requester_id: otherUserId, receiver_id: userId },
+          ],
+        }).select("requester_id status timeStamp respondedAt isSuper").lean();
+        const events = [];
+        if (interest) {
+          const sentByMe = String(interest.requester_id) === String(userId);
+          events.push({ type: interest.isSuper ? "superInterestSent" : "interestSent", mine: sentByMe, at: interest.timeStamp });
+          if (interest.status === "accept") events.push({ type: "interestAccepted", mine: !sentByMe, at: interest.respondedAt || interest.timeStamp });
+        }
+        chatHistory.events = events;
+      }
 
       return res.send({
         code: "CH200",

@@ -8,7 +8,7 @@ const plan = (months, contactViews, extra = {}) => ({
   membershipAmount: 0,
   sortOrder: months,
   isActive: true,
-  counts: { contactViews, superInterests: 10 * months, spotlights: months, kundliMatches: 10 * months, maskedCalls: 0 },
+  counts: { contactViews, superInterests: 10 * months, spotlights: months, kundliMatches: 10 * months },
   flags: everything,
   ...extra,
 });

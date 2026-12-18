@@ -3,6 +3,9 @@ const personalDetailsSchema = require("../../schemas/personalDetails.schema");
 const familySchema = require("../../schemas/familyDetails.schema");
 const lifestyleSchema = require("../../schemas/lifestyle.schema");
 const membershipService = require("../membership/membershipService");
+const partnerPreferenceSchema = require("../../schemas/partnerPreference.schema");
+const { visibilityOf, settingOf } = require("../../helper_functions/privacyRules");
+const { cleanFilters } = require("./matchFilters");
 
 /**
  * What lists and filters need to know about every verified member, one set per gender.
@@ -11,7 +14,7 @@ const membershipService = require("../membership/membershipService");
 const TTL = Number(process.env.MATCH_CACHE_SECONDS ?? 60) * 1000;
 const DETAILS = "-_id clientID managedBy dob height country state city income employed_in residentialStatus maritalStatus occupation religion cast motherTongue education.qualification manglik horoscope haveChildren aboutMyCareer";
 const countOf = (field) => ({ $size: { $ifNull: [`$${field}`, []] } });
-const ACCOUNT = { name: 1, heartsId: 1, createdAt: 1, lastActiveAt: 1, kycStatus: 1, memberShipExpiryDate: 1, photoPrivacy: 1, spotlightUntil: 1, description: 1, photos: countOf("profilePic"), visitors: countOf("visitors") };
+const ACCOUNT = { name: 1, heartsId: 1, createdAt: 1, lastActiveAt: 1, kycStatus: 1, memberShipExpiryDate: 1, photoPrivacy: 1, spotlightUntil: 1, description: 1, profileVisibility: 1, hiddenUntil: 1, lastSeenPrivacy: 1, "planBenefits.flags.privacyFilters": 1, photos: countOf("profilePic"), visitors: countOf("visitors") };
 
 const sets = new Map();
 
@@ -25,8 +28,12 @@ async function load(gender) {
   ]);
   const byMember = (rows) => new Map(rows.map((row) => [String(row.clientID), row]));
   const [detailsOf, familyOf, lifestyleOf] = [details, families, lifestyles].map(byMember);
+  // Members shown only to those who fit their partner preference keep it here, to test viewers against it.
+  const strict = accounts.filter((account) => visibilityOf(account) === "criteria").map(({ _id }) => _id);
+  const wishesOf = byMember(strict.length ? await partnerPreferenceSchema.find({ clientID: { $in: strict } }).lean() : []);
 
-  return accounts.map(({ _id, description, ...account }) => {
+  return accounts.map(({ _id, description, planBenefits, profileVisibility, hiddenUntil, lastSeenPrivacy, ...account }) => {
+    const privacy = { _id, memberShipExpiryDate: account.memberShipExpiryDate, planBenefits, profileVisibility, hiddenUntil, lastSeenPrivacy };
     const id = String(_id);
     const { clientID, education, aboutMyCareer, ...own } = detailsOf.get(id);
     const family = familyOf.get(id);
@@ -38,6 +45,9 @@ async function load(gender) {
       familyBasedOutOf: family?.familyBasedOutOf,
       diet: lifestyleOf.get(id)?.dietaryHabits,
       paid: membershipService.isActive(account),
+      visibility: visibilityOf(privacy), // "all", "criteria", "incognito" or "hidden"
+      lastSeen: settingOf(privacy, "lastSeenPrivacy"), // "all", "accepted" or "none"
+      ...(visibilityOf(privacy) === "criteria" ? { wishes: cleanFilters(wishesOf.get(id)) } : {}),
     };
     const filled = [description, aboutMyCareer, family?.aboutMyFamily, facts.education, facts.occupation, facts.income, facts.height, facts.city, facts.religion, facts.motherTongue, facts.diet, facts.familyBasedOutOf].filter(Boolean);
     return { ...facts, completeness: filled.length / 12 };

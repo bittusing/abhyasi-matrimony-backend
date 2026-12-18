@@ -101,6 +101,13 @@ const userSchema = new mongoose.Schema({
     default: 'all'
   },
   spotlightUntil: Date,
+  // Privacy Settings. The three advanced ones only count while the plan includes "privacyFilters".
+  contactPrivacy: { type: String, enum: ["all", "interest", "none"], default: "all" }, // the phone numbers
+  profileVisibility: { type: String, enum: ["all", "incognito", "criteria"], default: "all" },
+  albumPrivacy: { type: String, enum: ["all", "paid", "interest"], default: "all" }, // photos after the main one
+  lastSeenPrivacy: { type: String, enum: ["all", "accepted", "none"], default: "all" },
+  // "Hide My Profile" for 7, 15 or 30 days: not shown to others, and cannot send interests or messages
+  hiddenUntil: { type: Date, default: null },
   // Members who asked to see a photo, until one is added or opened
   photoRequests: {
     type: [String],
@@ -120,6 +127,21 @@ const userSchema = new mongoose.Schema({
   },
   // Uses left of each counted feature, and a copy of what the bought plan included.
   balances: countFields(),
+  // Bought on their own (add-on packs); unlike `balances` they do not end with the plan
+  // Bought on their own (Razorpay add-on packs); unlike plan balances they do not expire.
+  addonBalances: {
+    spotlights: { type: Number, default: 0 },
+    kundliMatches: { type: Number, default: 0 },
+    superInterests: { type: Number, default: 0 },
+  },
+  // Members whose full Kundli Milan report this member has opened (each costs one Kundli match, once)
+  kundliUnlocked: [String],
+  // App / Email / SMS notification settings (services/members/notificationPrefs.js); missing values mean the defaults
+  notificationPrefs: { type: mongoose.Schema.Types.Mixed },
+  // Messages posted to chat with every interest sent and every interest accepted: { interest: {on, text}, acceptance: {on, text} }
+  openingMessages: { type: mongoose.Schema.Types.Mixed },
+  // Email alert bookkeeping: matchAlertAt, matchMailed (ids already mailed), visitorAlertAt, visitorsMailed (count)
+  alertState: { type: mongoose.Schema.Types.Mixed },
   planBenefits: { counts: countFields(), flags: flagFields() },
   planName: {
     type: String,

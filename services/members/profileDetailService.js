@@ -10,6 +10,9 @@ const { getLookupMaps, placeLabels } = require("../../helper_functions/lookups")
 const { describeWishes, commonGround } = require("./lookingFor");
 const { photosFor } = require("../../helper_functions/photoAccess");
 const { displayName } = require("../../helper_functions/profileLabels");
+const { INDIA, livesAbroad, incomeLabel } = require("../../helper_functions/money");
+const { lastSeenFor, phoneOpen, isInvisible } = require("../../helper_functions/privacyRules");
+const { canSeeProfile } = require("./privacy");
 
 const YES_NO = { Y: "Yes", N: "No" };
 const NOT_FILLED = "Not filled";
@@ -55,7 +58,7 @@ async function getProfileDetail(viewerId, targetId) {
   const own = String(viewerId) === String(targetId);
   const [target, viewer, family, lifestyle, them, me, myLifestyle, sentInterest, receivedInterest, preference, lookup] = await Promise.all([
     userSchema.findById(targetId).select("-password -visitors -shortlistedProfiles -ignoreList -unlockedProfiles -kycData").lean(),
-    userSchema.findById(viewerId).select("shortlistedProfiles ignoreList blockList unlockedProfiles contactSharedWith memberShipExpiryDate planBenefits.flags").lean(),
+    userSchema.findById(viewerId).select("shortlistedProfiles ignoreList blockList unlockedProfiles contactSharedWith memberShipExpiryDate planBenefits.flags countryCode").lean(),
     familySchema.findOne({ clientID: targetId }).lean(),
     lifestyleSchema.findOne({ clientID: targetId }).lean(),
     personalDetailsSchema.findOne({ clientID: targetId }).lean(),
@@ -68,6 +71,7 @@ async function getProfileDetail(viewerId, targetId) {
   ]);
   if (!target) throw new Error("This profile is no longer available.");
   if (!own && includes(target.blockList, viewerId)) throw new Error("This profile is not available.");
+  if (!own && !(await canSeeProfile(viewerId, target))) throw new Error("This profile is not available.");
 
   const place = them || {};
   const [home, birth, familyPlace] = await Promise.all([
@@ -80,11 +84,17 @@ async function getProfileDetail(viewerId, targetId) {
   const show = (name, value) => label(name, value) || value;
   const all = (name, values) => (values || []).map((value) => show(name, value)).join(", ");
   const yesNo = (value) => YES_NO[value] || NOT_FILLED;
-  const incomeList = place.country && place.country !== "Ind_101" && lookup.usdIncome ? "usdIncome" : "income";
+  // Each member sees incomes in their own currency (dollars abroad, rupees in India); members see their own as they chose it.
+  const viewerAbroad = own ? undefined : livesAbroad({ country: me?.country, countryCode: viewer?.countryCode });
+  const inUsdList = Boolean(place.country && place.country !== INDIA && lookup.usdIncome);
+  const income = (code, usdList) => incomeLabel(code, { inUsdList: usdList, viewerAbroad, lookup }) || code;
   const contactSharedWithMe = !own && includes(target.contactSharedWith, viewerId);
   const isUnlocked = own || contactSharedWithMe || includes(viewer?.unlockedProfiles, targetId);
   const seesPhotos = receivedInterest || sentInterest?.status === "accept" || contactSharedWithMe;
   const contact = (value) => (isUnlocked ? value : "");
+  // Mobile number privacy: unlocked numbers still need the member's setting to allow them.
+  const phoneShown = phoneOpen(target, { own, sharedWithMe: contactSharedWithMe, theySent: Boolean(receivedInterest), theyAccepted: sentInterest?.status === "accept" });
+  const phone = (value) => (phoneShown ? contact(value) : "");
 
   const basic = {
     cast: show("casts", place.cast),
@@ -108,7 +118,8 @@ async function getProfileDetail(viewerId, targetId) {
       gender: place.gender === "M" ? "Male" : "Female",
       heartsId: target.heartsId,
       displayName: displayName(target.name),
-      lastActiveAt: target.lastActiveAt,
+      lastActiveAt: lastSeenFor(target, { own, accepted: sentInterest?.status === "accept" || receivedInterest?.status === "accept" }),
+      phoneHidden: isUnlocked && !phoneShown, // the member shows the number to nobody, or only to interests
       // "new", "accept" or "reject"; null when no interest was sent in that direction
       sentInterest: sentInterest?.status || null,
       receivedInterest: receivedInterest?.status || null,
@@ -116,7 +127,7 @@ async function getProfileDetail(viewerId, targetId) {
       isBlocked: includes(viewer?.blockList, targetId),
       isSuperSent: Boolean(sentInterest?.isSuper),
       isSuperReceived: Boolean(receivedInterest?.isSuper),
-      ...photosFor(target, { id: String(viewerId), photosFrom: new Set(seesPhotos ? [String(targetId)] : []) }),
+      ...photosFor(target, { id: String(viewerId), photosFrom: new Set(seesPhotos ? [String(targetId)] : []), photoAlbum: membershipService.hasBenefit(viewer, "photoAlbum") }),
       clientID: target._id,
       isUnlocked,
       photoRequested: includes(target.photoRequests, viewerId),
@@ -127,6 +138,8 @@ async function getProfileDetail(viewerId, targetId) {
       isMembershipActive: membershipService.isActive(viewer),
       isVerified: target.kycStatus === "verified",
       goldBadge: membershipService.hasBenefit(target, "goldBadge"),
+      isPaid: membershipService.isActive(target),
+      planName: membershipService.isActive(target) ? target.planName || null : null,
       isShortlisted: includes(viewer?.shortlistedProfiles, targetId),
     },
     basic,
@@ -151,13 +164,13 @@ async function getProfileDetail(viewerId, targetId) {
       occupation: show("occupation", place.occupation),
       organisationName: place.organisationName,
       interestedInSettlingAbroad: YES_NO[place.interestedInSettlingAbroad] || place.interestedInSettlingAbroad,
-      income: show(incomeList, place.income),
+      income: income(place.income, inUsdList),
     },
     family: {
       familyStatus: show("familyStatus", family?.familyStatus),
       familyValues: show("familyValues", family?.familyValues),
       familyType: show("familyType", family?.familyType),
-      familyIncome: show("income", family?.familyIncome),
+      familyIncome: income(family?.familyIncome, false),
       fatherOccupation: show("fathersOccupation", family?.fatherOccupation),
       motherOccupation: show("mothersOccupation", family?.motherOccupation),
       brothers: family?.brothers,
@@ -171,9 +184,9 @@ async function getProfileDetail(viewerId, targetId) {
     },
     contact: {
       alternateEmail: contact(target.alternateEmail),
-      altMobileNumber: contact(target.altMobileNumber),
-      landline: contact(target.landline),
-      phoneNumber: contact(`${target.countryCode || ""}${target.phoneNumber || ""}`),
+      altMobileNumber: phone(target.altMobileNumber),
+      landline: phone(target.landline),
+      phoneNumber: phone(`${target.countryCode || ""}${target.phoneNumber || ""}`),
       email: contact(target.email),
       name: contact(target.name),
     },
@@ -194,6 +207,7 @@ async function getProfileDetail(viewerId, targetId) {
       languages: all("motherTongue", lifestyle?.languages),
       foodICook: show("foodICook", lifestyle?.foodICook),
       hobbies: all("hobbies", lifestyle?.hobbies),
+      vibes: lifestyle?.vibes || [],
       interest: all("interests", lifestyle?.interest),
       books: all("books", lifestyle?.books),
       dress: all("dressStyle", lifestyle?.dress),
@@ -225,6 +239,8 @@ async function getProfileDetail(viewerId, targetId) {
 /** Adds the viewer to the member's visitors. True when this is their first visit. */
 async function recordVisit(viewerId, targetId) {
   if (String(viewerId) === String(targetId)) return false;
+  // Incognito and hidden members browse without leaving a visit.
+  if (isInvisible(await userSchema.findById(viewerId).select("profileVisibility hiddenUntil memberShipExpiryDate planBenefits.flags").lean())) return false;
   const { modifiedCount } = await userSchema.updateOne({ _id: targetId, visitors: { $ne: String(viewerId) } }, { $push: { visitors: String(viewerId) } });
   return modifiedCount > 0;
 }

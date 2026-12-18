@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 const userSchema = require("../../schemas/user.schema");
 const interestSchema = require("../../schemas/interest.schema");
 const membershipService = require("../membership/membershipService");
+const { spendOne, left } = require("../addons/addonService");
 const { clearFacts } = require("./memberFacts");
 const { sendNotificationToUser } = require("../../helper_functions/notification");
 
@@ -27,32 +28,34 @@ async function makeSuper(userId, targetId) {
     if (!modifiedCount) return { already: true };
   }
 
-  const spent = await membershipService.spend(userId, "superInterests");
+  const spent = await spendOne(userId, "superInterests");
   if (!spent) {
     // Nothing left in the plan: undo the claim, and send nothing that was not there before.
     if (before) await interestSchema.updateOne(pair, { isSuper: false });
     else await interestSchema.deleteOne({ ...pair, status: "new", isSuper: true });
-    throw await notAllowed(userId, { withoutPlan: "You need a membership plan to send a Super Interest.", used: "You have used all the Super Interests in your plan." });
+    throw Object.assign(new Error("You have no Super Interests left. Buy a Super Interest pack."), { upgradeRequired: true });
   }
-  return { superInterestsLeft: spent.balances.superInterests };
+  return { superInterestsLeft: left(spent, "superInterests") };
 }
 
-/** Puts a member at the top of other members' matches for 24 hours. Uses one spotlight from the plan. */
+/**
+ * Puts a member at the top of other members' matches for 24 hours.
+ * Uses one spotlight from the plan when there is one left, otherwise one bought as a pack.
+ */
 async function startSpotlight(userId) {
   const now = new Date();
   const spotlightUntil = new Date(now.getTime() + SPOTLIGHT_TIME);
-  const updated = await membershipService.spend(userId, "spotlights", {
-    match: { isVerified: true, $or: [{ spotlightUntil: null }, { spotlightUntil: { $lte: now } }] },
-    update: { $set: { spotlightUntil } },
-  });
+  const free = { isVerified: true, $or: [{ spotlightUntil: null }, { spotlightUntil: { $lte: now } }] };
+  const updated = await spendOne(userId, "spotlights", { match: free, update: { $set: { spotlightUntil } } });
   if (!updated) {
-    const user = await userSchema.findById(userId).select("isVerified spotlightUntil").lean();
+    const user = await userSchema.findById(userId).select("isVerified spotlightUntil memberShipExpiryDate").lean();
     if (!user?.isVerified) throw new Error("Your profile is not verified yet.");
     if (user.spotlightUntil > now) throw new Error("Your spotlight is already running.");
-    throw await notAllowed(userId, { withoutPlan: "You need a membership plan to use the spotlight.", used: "You have used all the spotlights in your plan." });
+    if (!membershipService.isActive(user)) throw Object.assign(new Error("You have no spotlights left. Buy a spotlight pack."), { upgradeRequired: true });
+    throw await notAllowed(userId, { withoutPlan: "You need a membership plan to use the spotlight.", used: "You have used all the spotlights in your plan. Buy a spotlight pack." });
   }
   clearFacts(); // visible at once
-  return { spotlightUntil, left: updated.balances.spotlights };
+  return { spotlightUntil, left: left(updated, "spotlights") };
 }
 
 /** Shares the member's phone number and email with one other member, or takes that back. */

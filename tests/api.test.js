@@ -11,7 +11,7 @@ const argon = require("argon2");
 const sharp = require("sharp");
 
 const uri = process.env.MONGO_TEST_API_URI || "mongodb://127.0.0.1:27019/abhyasi_test_api";
-const PORT = 3899;
+const PORT = Number(process.env.TEST_API_PORT) || 3899;
 const base = `http://127.0.0.1:${PORT}/api`;
 const storage = fs.mkdtempSync(path.join(os.tmpdir(), "abhyasi-test-"));
 const schema = (name) => require(`../schemas/${name}.schema`);
@@ -623,4 +623,321 @@ test("admin: newest photos to check, interests between members, photo and spotli
   assert.deepEqual([r.body.items.length, r.body.total, r.body.items[0].from._id], [1, 1, man.id], "either side counts");
   assert.ok((await call("/interests?status=accept")).body.items.every(({ status }) => status === "accept"));
   assert.equal((await call("/interests?member=nope")).status, 400);
+});
+
+test("spotlight packs: priced in the admin panel, a paid order is credited once, and its spotlights can be used", async () => {
+  const crypto = require("node:crypto");
+  const admin = await makeMember({ role: "admin" });
+  const member = await makeMember({}, { gender: "M" });
+  const other = await makeMember({}, { gender: "M" });
+  const call = (method, url, body, token = admin.token) => api(method, `/chAdmin${url}`, { token, body });
+
+  assert.notEqual((await call("GET", "/addonPacks", undefined, member.token)).status, 200, "only admins");
+  assert.equal((await call("POST", "/addonPacks", { title: "3 Spotlights", quantity: 3, price: 0 })).status, 400);
+  assert.equal((await call("POST", "/addonPacks", { title: "", quantity: 3, price: 422 })).status, 400);
+  const pack = (await call("POST", "/addonPacks", { title: "3 Spotlights", quantity: 3, price: 422, description: "Be shown to 5x more matches for 24 hrs" })).body.pack;
+  await call("POST", "/addonPacks", { title: "Hidden", quantity: 1, price: 99, active: false });
+  assert.equal((await call("GET", "/addonPacks")).body.packs.length, 2);
+
+  let info = (await api("GET", "/dashboard/spotlight", { token: member.token })).body;
+  assert.deepEqual([info.packs.map((p) => [p.title, p.quantity, p.price]), info.spotlightsLeft, info.spotlightUntil], [[["3 Spotlights", 3, 422]], 0, null]);
+  assert.equal((await api("POST", "/dashboard/addonPacks/nope/order", { token: member.token })).status, 400);
+  assert.equal((await api("POST", "/dashboard/spotlight", { token: member.token })).status, 403, "nothing to spend yet");
+
+  const orderId = "order_TEST123";
+  await schema("addonPurchase").create({ userId: member.id, packId: pack._id, type: "spotlight", title: pack.title, quantity: 3, amount: 422, orderId });
+  const sign = (o, p) => crypto.createHmac("sha256", "x").update(`${o}|${p}`).digest("hex");
+  const verify = (body, token = member.token) => api("POST", "/dashboard/addonPacks/verify", { token, body });
+  assert.equal((await verify({ orderId, paymentId: "pay_1", signature: "0".repeat(64) })).status, 400, "a wrong signature is refused");
+  assert.equal((await verify({ orderId, paymentId: "pay_1", signature: sign(orderId, "pay_1") }, other.token)).status, 404, "not someone else's order");
+  const results = await Promise.all([1, 2, 3].map(() => verify({ orderId, paymentId: "pay_1", signature: sign(orderId, "pay_1") })));
+  assert.ok(results.every(({ status }) => status === 200), JSON.stringify(results.map(({ body }) => body)));
+  assert.equal(results.filter(({ body }) => !body.already).length, 1, "credited once");
+  assert.equal((await User.findById(member.id).lean()).addonBalances.spotlights, 3);
+  assert.equal(await schema("payment.audit").countDocuments({ gateway_order_id: orderId, order_status: "PAID" }), 1);
+
+  const started = await api("POST", "/dashboard/spotlight", { token: member.token });
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  assert.equal(started.body.spotlightsLeft, 2);
+  assert.equal((await api("POST", "/dashboard/spotlight", { token: member.token })).status, 400, "already running");
+  info = (await api("GET", "/dashboard/spotlight", { token: member.token })).body;
+  assert.ok(info.spotlightUntil && info.spotlightsLeft === 2);
+
+  const list = (await call("GET", "/addonPurchases?status=paid&page=1&limit=10")).body;
+  const bought = list.purchases;
+  assert.deepEqual([bought[0].orderId, bought[0].status, bought[0].member.heartsId > 0, list.total >= 1, list.page, list.limit], [orderId, "paid", true, true, 1, 10]);
+  assert.equal((await call("GET", "/addonPurchases?status=failed")).body.purchases.some((p) => p.orderId === orderId), false);
+  assert.equal((await call("DELETE", `/addonPacks/${pack._id}`)).status, 200);
+  assert.equal((await api("GET", "/dashboard/spotlight", { token: member.token })).body.packs.length, 0, "switched off packs are not sold");
+});
+
+test("interests picked in the app: up to five, saved and shown on the profile", async () => {
+  const member = await makeMember();
+  const save = (vibes) => api("PATCH", "/personalDetails/vibes", { token: member.token, body: { vibes } });
+  assert.equal((await save(["gym", "meditation", "gym"])).status, 200);
+  assert.equal((await save(["a1", "b"])).status, 400, "only short lowercase keys");
+  assert.equal((await save(["aa", "bb", "cc", "dd", "ee", "ff"])).status, 400, "no more than five");
+  const mine = (await api("GET", "/personalDetails/getUserProfileData", { token: member.token })).body.data.lifeStyleData;
+  assert.deepEqual(mine.vibes, ["gym", "meditation"]);
+});
+
+test("mini packs: Kundli Milan and Super Interest packs are credited and spent after the plan", async () => {
+  const { NAKSHATRAS } = require("../services/astro/chart");
+  const nak = (i) => NAKSHATRAS[i].toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+  const admin = await makeMember({ role: "admin" });
+  const man = await makeMember(withPlan({ kundliMatches: 1 }), { gender: "M", nakshatra: nak(3) });
+  const [a, b] = [await makeMember({}, { nakshatra: nak(8) }), await makeMember({}, { nakshatra: nak(12) })];
+  const target = await makeMember();
+  const add = (body) => api("POST", "/chAdmin/addonPacks", { token: admin.token, body });
+  assert.equal((await add({ type: "horoscope", title: "x", quantity: 1, price: 9 })).status, 400, "only known pack types");
+  const kundli = (await add({ type: "kundli", title: "40 Kundli Milan", quantity: 40, price: 338 })).body.pack;
+  const supers = (await add({ type: "superInterest", title: "20 Super Interests", quantity: 20, price: 507 })).body.pack;
+
+  const packs = (await api("GET", "/dashboard/addonPacks", { token: man.token })).body;
+  assert.ok(packs.packs.some((p) => p.type === "kundli") && packs.packs.some((p) => p.type === "superInterest"));
+  assert.deepEqual(packs.balances, { spotlights: 0, kundliMatches: 1, superInterests: 0 });
+
+  const match = (id, full) => api("GET", `/astro/match/${id}${full ? "?full=1" : ""}`, { token: man.token });
+  const free = (await match(a.id)).body.data;
+  assert.deepEqual([free.locked, free.koota, typeof free.score, free.kundliLeft], [true, undefined, "number", 1]);
+  const opened = (await match(a.id, true)).body.data;
+  assert.deepEqual([opened.locked, Array.isArray(opened.koota) || typeof opened.koota === "object", opened.kundliLeft], [false, true, 0]);
+  assert.equal((await match(a.id, true)).body.data.locked, false, "opened once, free after that");
+  const none = await match(b.id, true);
+  assert.deepEqual([none.status, none.body.err.upgradeRequired], [403, true]);
+
+  const crypto = require("node:crypto");
+  const sign = (o, p) => crypto.createHmac("sha256", "x").update(`${o}|${p}`).digest("hex");
+  for (const [pack, orderId] of [[kundli, "order_K1"], [supers, "order_S1"]]) {
+    await schema("addonPurchase").create({ userId: man.id, packId: pack._id, type: pack.type, title: pack.title, quantity: pack.quantity, amount: pack.price, orderId });
+    const done = await api("POST", "/dashboard/addonPacks/verify", { token: man.token, body: { orderId, paymentId: `pay_${orderId}`, signature: sign(orderId, `pay_${orderId}`) } });
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+  }
+  const after = (await api("GET", "/dashboard/addonPacks", { token: man.token })).body.balances;
+  assert.deepEqual(after, { spotlights: 0, kundliMatches: 40, superInterests: 20 });
+  assert.equal((await match(b.id, true)).body.data.kundliLeft, 39);
+
+  const sent = await api("POST", "/interest/sendInterest", { token: man.token, body: { targetId: target.id, super: true } });
+  assert.deepEqual([sent.status, sent.body.superInterestsLeft], [200, 19]);
+});
+
+test("Remind: the sender of a waiting interest can remind once a day, free members once, plan members up to 3 times", async () => {
+  const free = await makeMember({}, { gender: "M" });
+  const paid = await makeMember(withPlan({}, { reminders: true }), { gender: "M" });
+  const [a, b, c] = [await makeMember(), await makeMember(), await makeMember()];
+  const send = (from, to) => api("POST", "/interest/sendInterest", { token: from.token, body: { targetId: to.id } });
+  const remind = (from, to) => api("POST", "/interest/remind", { token: from.token, body: { targetId: to.id } });
+  const age = (from, to, ms) =>
+    schema("interest").updateOne({ requester_id: from.id, receiver_id: to.id }, [
+      { $set: { timeStamp: { $subtract: ["$timeStamp", ms] }, lastRemindedAt: { $cond: [{ $ifNull: ["$lastRemindedAt", false] }, { $subtract: ["$lastRemindedAt", ms] }, null] } } },
+    ]);
+  const DAY = 24 * 60 * 60 * 1000;
+
+  assert.equal((await remind(free, a)).status, 400, "no interest yet");
+  await send(free, a);
+  const early = await remind(free, a);
+  assert.equal(early.status, 400, "not within a day of the interest");
+  assert.match(early.body.err, /next reminder after/);
+
+  let sent = (await api("GET", "/dashboard/getMyInterestedProfiles?page=1", { token: free.token })).body.filteredProfiles;
+  assert.equal(sent[0].remindersLeft, 1);
+  assert.ok(new Date(sent[0].nextReminderAt) > new Date());
+
+  await age(free, a, DAY + 1000);
+  const results = await Promise.all([1, 2, 3].map(() => remind(free, a)));
+  assert.equal(results.filter(({ status }) => status === 200).length, 1, "quick presses send one reminder");
+  const okOne = results.find(({ status }) => status === 200).body;
+  assert.deepEqual([okOne.message, okOne.remindersLeft], ["Reminder sent.", 0]);
+  await age(free, a, DAY + 1000);
+  const used = await remind(free, a);
+  assert.deepEqual([used.status, used.body.err.upgradeRequired], [403, true]);
+
+  const received = (await api("GET", "/interest/getInterests?page=1", { token: a.token })).body.filteredProfiles;
+  const card = received.find((p) => p.clientID === free.id);
+  assert.ok(card.remindedAt && card.reminderCount === 1);
+
+  await send(paid, b);
+  for (let i = 0; i < 3; i++) {
+    await age(paid, b, DAY + 1000);
+    assert.equal((await remind(paid, b)).status, 200, `plan reminder ${i + 1}`);
+  }
+  await age(paid, b, DAY + 1000);
+  const all = await remind(paid, b);
+  assert.equal(all.status, 400, "plan members stop at 3");
+
+  await send(free, c);
+  await age(free, c, DAY + 1000);
+  await api("POST", "/interest/updateInterest", { token: c.token, body: { _id: free.id, status: "accept" } });
+  assert.equal((await remind(free, c)).status, 400, "not after it was accepted");
+});
+
+test("notification settings: defaults, partial saves, checks, push kinds and the unsubscribe link", async () => {
+  process.env.SECRET_KEY = "test-secret"; // same as the server, for the unsubscribe token
+  const prefs = require("../services/members/notificationPrefs");
+  const member = await makeMember();
+  const get = async () => (await api("GET", "/account/notifications", { token: member.token })).body.data;
+  const patch = (body) => api("PATCH", "/account/notifications", { token: member.token, body });
+
+  const first = await get();
+  assert.deepEqual([first.app.justJoined, first.email.matchAlert, first.email.visitorAlert, first.email.promotional, first.sms.transactional], [true, "daily", "daily", false, true]);
+  assert.equal((await patch({ app: { justJoined: false }, email: { matchAlert: "thrice" } })).status, 200);
+  assert.equal((await patch({ email: { visitorAlert: "noLogin" } })).status, 200);
+  const saved = await get();
+  assert.deepEqual([saved.app.justJoined, saved.app.profileVisitors, saved.email.matchAlert, saved.email.visitorAlert], [false, true, "thrice", "noLogin"]);
+  for (const bad of [{ app: { nope: true } }, { app: { justJoined: "no" } }, { email: { matchAlert: "weekly" } }, { push: {} }, {}]) {
+    assert.equal((await patch(bad)).status, 400, JSON.stringify(bad));
+  }
+
+  assert.equal(prefs.appKindOf("Profile viewed!"), "profileVisitors");
+  assert.equal(prefs.appKindOf("Interest received!"), "otherUpdates");
+  assert.equal(prefs.appAllows({ notificationPrefs: { app: { profileVisitors: false } } }, "profileVisitors"), false);
+  assert.equal(prefs.appAllows({ notificationPrefs: { app: { profileVisitors: false } } }, null), true, "always sent");
+
+  const link = (t) => api("GET", `/account/unsubscribe?t=${encodeURIComponent(t)}`);
+  assert.equal((await link(`${member.id}.matchAlert.wrongsignature`)).status, 400);
+  const good = await link(prefs.unsubscribeToken(member.id, "matchAlert"));
+  assert.equal(good.status, 200);
+  assert.match(String(good.body), /unsubscribed/);
+  assert.equal((await link(prefs.unsubscribeToken(member.id, "promotional"))).status, 200);
+  const after = await get();
+  assert.deepEqual([after.email.matchAlert, after.email.promotional, after.email.visitorAlert], ["off", false, "noLogin"]);
+});
+
+test("opening messages: saved with checks, posted once with an interest and once with an acceptance", async () => {
+  const [man, woman] = [await makeMember({}, { gender: "M" }), await makeMember()];
+  const save = (who, body) => api("PATCH", "/account/openingMessages", { token: who.token, body });
+  assert.equal((await save(man, { interest: { on: true, text: "  " } })).status, 400, "nothing to send");
+  assert.equal((await save(man, { interest: { on: true, text: "x".repeat(501) } })).status, 400, "too long");
+  assert.equal((await save(man, { hello: { on: true, text: "hi" } })).status, 400);
+  const saved = (await save(man, { interest: { on: true, text: " Namaste! I liked your profile. " } })).body.data;
+  assert.deepEqual(saved, { interest: { on: true, text: "Namaste! I liked your profile." }, acceptance: { on: false, text: "" } });
+  await save(woman, { acceptance: { on: true, text: "Thank you, happy to talk." } });
+
+  const Chat = schema("chat");
+  const send = () => api("POST", "/interest/sendInterest", { token: man.token, body: { targetId: woman.id } });
+  await Promise.all([send(), send()]);
+  const wait = () => new Promise((resolve) => setTimeout(resolve, 300));
+  await wait();
+  const fromMan = await Chat.find({ sender_id: man.id, receiver_id: woman.id }).lean();
+  assert.deepEqual(fromMan.map((m) => m.message), ["Namaste! I liked your profile."]);
+
+  assert.equal((await api("POST", "/interest/updateInterest", { token: woman.token, body: { _id: man.id, status: "accept" } })).status, 200);
+  await wait();
+  const fromWoman = await Chat.find({ sender_id: woman.id, receiver_id: man.id }).lean();
+  assert.deepEqual(fromWoman.map((m) => m.message), ["Thank you, happy to talk."]);
+  assert.ok(await schema("chatInitiation").exists({ initiator_id: woman.id, receiver_id: man.id }), "the acceptance message opens the chat");
+  assert.deepEqual((await api("GET", "/account/openingMessages", { token: woman.token })).body.data.acceptance, { on: true, text: "Thank you, happy to talk." });
+});
+
+test("email alerts: visitor mails once a day, only new visitors, and not for members who switched them off", async () => {
+  const mail = require("../services/mail/mailService");
+  const { runAlerts } = require("../services/alerts/emailAlerts");
+  const [me, quiet, v1, v2, v3] = [await makeMember(), await makeMember(), await makeMember({}, { gender: "M" }), await makeMember({}, { gender: "M" }), await makeMember({}, { gender: "M" })];
+  await User.updateOne({ _id: me.id }, { visitors: [v1.id, v2.id] });
+  await User.updateOne({ _id: quiet.id }, { visitors: [v1.id], "notificationPrefs.email.visitorAlert": "off", "notificationPrefs.email.matchAlert": "off" });
+  const emailOf = async (member) => (await User.findById(member.id).lean()).email;
+  const sent = [];
+  const original = mail.send;
+  mail.send = async (message) => {
+    sent.push(message);
+    return { sent: true };
+  };
+  try {
+    const monday = new Date("2030-01-07T05:00:00Z");
+    const totals = await runAlerts({ now: monday, pause: 0 });
+    assert.ok(totals.members >= 5 && totals.visitorMails >= 1, JSON.stringify(totals));
+    const visits = (to) => sent.filter((m) => m.to === to && /viewed your profile/.test(m.subject));
+    const mine = visits(await emailOf(me));
+    assert.equal(mine.length, 1);
+    assert.equal(mine[0].subject, "2 members viewed your profile");
+    assert.match(mine[0].html, /View Profile/);
+    assert.match(mine[0].html, /api\/account\/unsubscribe\?t=/);
+    assert.equal(visits(await emailOf(quiet)).length, 0, "switched off");
+
+    assert.deepEqual(await runAlerts({ now: monday, pause: 0 }), { skipped: true }, "once a day");
+
+    sent.length = 0;
+    await User.updateOne({ _id: me.id }, { $push: { visitors: v3.id } });
+    await runAlerts({ now: new Date("2030-01-08T05:00:00Z"), pause: 0 });
+    const next = visits(await emailOf(me));
+    assert.equal(next.length, 1);
+    assert.match(next[0].subject, /viewed your profile/);
+    assert.equal(next[0].subject.startsWith("2 "), false, "only the new visitor");
+  } finally {
+    mail.send = original;
+  }
+});
+
+test("privacy settings: incognito, my criteria with filtered interests, album, last seen, mobile number and hide profile", async () => {
+  const here = { country: "Test_9" };
+  const advanced = (flags = {}) => withPlan({ contactViews: 5 }, { privacyFilters: true, ...flags });
+  const man = await makeMember(advanced(), { ...here, gender: "M" });
+  const other = await makeMember({}, { ...here, gender: "M", maritalStatus: "div" });
+  const free = await makeMember({}, { ...here });
+  const shy = await makeMember(advanced(), { ...here });
+  const strict = await makeMember(advanced(), { ...here });
+  const listed = async (viewer) => {
+    const { status, body } = await api("POST", "/dashboard/matches", { token: viewer.token, body: { list: "all", page: 1, limit: 50, filters: { country: ["Test_9"] } } });
+    assert.equal(status, 200, JSON.stringify(body));
+    return body.filteredProfiles.map(({ clientID }) => String(clientID));
+  };
+  const save = (member, body) => api("PATCH", "/profile/privacy", { token: member.token, body });
+  const send = (from, to) => api("POST", "/interest/sendInterest", { token: from.token, body: { targetId: to.id } });
+
+  // Settings: defaults, the free mobile setting, advanced ones only with the plan.
+  const mine = (await api("GET", "/profile/privacy", { token: free.token })).body;
+  assert.deepEqual([mine.settings.profileVisibility, mine.settings.contactPrivacy, mine.advancedUnlocked], ["all", "all", false]);
+  assert.equal((await save(free, { profileVisibility: "incognito" })).status, 403);
+  assert.equal((await save(free, { contactPrivacy: "maybe" })).status, 400);
+  assert.equal((await save(free, { contactPrivacy: "none" })).status, 200);
+
+  // Incognito: not listed, no new interests, not found by ID; can still send interests, and they can answer.
+  assert.ok((await listed(man)).includes(shy.id));
+  assert.equal((await save(shy, { profileVisibility: "incognito" })).status, 200);
+  assert.ok(!(await listed(man)).includes(shy.id));
+  assert.equal((await send(man, shy)).status, 400);
+  const { heartsId } = await User.findById(shy.id).lean();
+  assert.equal((await api("GET", `/auth/searchByProfileID/${heartsId}`, { token: man.token })).status, 400);
+  assert.equal((await api("GET", `/dashboard/getDetailView1/${shy.id}`, { token: man.token })).status, 400);
+  assert.equal((await send(shy, other)).status, 200);
+  assert.equal((await api("GET", `/dashboard/getDetailView1/${shy.id}`, { token: other.token })).status, 200, "they can open who wrote to them");
+  assert.equal((await User.findById(other.id).lean()).visitors?.includes(shy.id) ?? false, false, "incognito leaves no visit");
+
+  // Only to matches that fit my criteria: the divorced member does not fit, so his interest is filtered.
+  await api("PATCH", "/preference", { token: strict.token, body: { maritalStatus: ["nvm"] } });
+  assert.equal((await save(strict, { profileVisibility: "criteria" })).status, 200);
+  assert.ok((await listed(man)).includes(strict.id));
+  assert.ok(!(await listed(other)).includes(strict.id));
+  assert.equal((await send(other, strict)).status, 200);
+  assert.equal((await send(man, strict)).status, 200);
+  const received = (await api("GET", "/interest/getInterests", { token: strict.token })).body.filteredProfiles.map(({ clientID }) => String(clientID));
+  const filtered = (await api("GET", "/interest/getFilteredInterests", { token: strict.token })).body.filteredProfiles.map(({ clientID }) => String(clientID));
+  assert.deepEqual([received, filtered], [[man.id], [other.id]]);
+  assert.equal((await api("GET", "/dashboard/activityCounts", { token: strict.token })).body.totals.filteredInterests, 1);
+  assert.equal((await api("POST", "/interest/updateInterest", { token: strict.token, body: { _id: other.id, status: "accept" } })).status, 200, "a filtered interest can be accepted");
+
+  // Album privacy: only the main photo for members without "Photo album access".
+  await photoOf(strict);
+  await User.updateOne({ _id: strict.id }, { $push: { profilePic: { s3Link: "extra.jpg", id: "extra", primary: false } } });
+  await save(strict, { albumPrivacy: "paid", lastSeenPrivacy: "none" });
+  await User.updateOne({ _id: strict.id }, { lastActiveAt: new Date() });
+  const look = async (viewer) => (await api("GET", `/dashboard/getDetailView1/${strict.id}?preview=1`, { token: viewer.token })).body.data.miscellaneous;
+  const locked = await look(man);
+  assert.deepEqual([locked.profilePic.length, locked.albumLocked, locked.photoCount, locked.lastActiveAt], [1, true, 2, null]);
+  const albumMan = await makeMember(advanced({ photoAlbum: true }), { ...here, gender: "M" });
+  assert.equal((await look(albumMan)).profilePic.length, 2);
+
+  // Mobile number: unlocked, yet hidden by "Don't show to anyone".
+  await api("GET", `/dashboard/unlockProfile/${free.id}`, { token: man.token });
+  const contact = (await api("GET", `/dashboard/getDetailView1/${free.id}?preview=1`, { token: man.token })).body.data;
+  assert.deepEqual([contact.contact.phoneNumber, Boolean(contact.contact.email), contact.miscellaneous.phoneHidden], ["", true, true]);
+
+  // Hide My Profile: not shown, cannot send; visible again after unhide.
+  assert.equal((await api("POST", "/profile/hide", { token: free.token, body: { days: 9 } })).status, 400);
+  assert.equal((await api("POST", "/profile/hide", { token: free.token, body: { days: 7 } })).status, 200);
+  assert.ok(!(await listed(man)).includes(free.id));
+  assert.equal((await send(free, man)).status, 400);
+  assert.ok((await api("GET", "/profile/privacy", { token: free.token })).body.hiddenUntil);
+  assert.equal((await api("POST", "/profile/unhide", { token: free.token })).status, 200);
+  assert.ok((await listed(man)).includes(free.id));
 });

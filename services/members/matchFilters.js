@@ -12,20 +12,24 @@ const DAY = 24 * 60 * 60 * 1000;
 const INDIA = "Ind_101";
 const within = (date, days) => Boolean(date) && Date.now() - new Date(date).getTime() < days * DAY;
 const same = (a, b) => Boolean(a) && a === b;
+// Last seen privacy: members who hide it are not found by "Active today", "Online now" or "Activity on site".
+const accepted = (member, viewer) => viewer.sentInterests?.get(member.id) === "accept" || viewer.receivedInterests?.get(member.id) === "accept";
+const seenBy = (member, viewer) => !member.lastSeen || member.lastSeen === "all" || (member.lastSeen === "accepted" && accepted(member, viewer));
+const activeWithin = (member, viewer, days) => seenBy(member, viewer) && within(member.lastActiveAt, days);
 const hasPhoto = (member, viewer) => member.photos > 0 && canSeePhotos({ _id: member.id, photoPrivacy: member.photoPrivacy }, viewer);
 
 // `label` can be a text or a function of the viewer's own details. Without a label the option is left out.
 const SMART = [
   { value: "state", chip: true, label: (me) => me.labels.state && `From ${me.labels.state}`, fits: (m, v) => same(m.state, v.details.state) },
   { value: "self", chip: true, label: "Self profiles", fits: (m) => m.managedBy === "self" },
-  { value: "active", chip: true, label: "Active today", fits: (m) => within(m.lastActiveAt, 1) },
+  { value: "active", chip: true, label: "Active today", fits: (m, v) => activeWithin(m, v, 1) },
   { value: "paid", chip: true, label: "Paid profiles", fits: (m) => m.paid },
   { value: "verified", chip: true, label: "Verified", fits: (m) => m.kycStatus === "verified" },
   { value: "photo", chip: true, label: "With photos", fits: hasPhoto },
   { value: "new", chip: true, label: "Just joined", fits: (m) => within(m.createdAt, 7) },
   { value: "city", label: (me) => me.labels.city && `From ${me.labels.city}`, fits: (m, v) => same(m.city, v.details.city) },
   { value: "cast", label: (me) => me.labels.caste, fits: (m, v) => same(m.cast, v.details.cast) },
-  { value: "online", label: "Online now", fits: (m) => within(m.lastActiveAt, 11 / 1440) },
+  { value: "online", label: "Online now", fits: (m, v) => activeWithin(m, v, 11 / 1440) },
   { value: "viewed", label: "Viewed by me", fits: (m, v) => v.viewed.has(m.id) },
   { value: "shortlisted", chip: true, label: "Shortlisted", fits: (m, v) => v.shortlisted.has(m.id) },
 ];
@@ -75,7 +79,7 @@ const FILTERS = [
   { key: "smart", title: "Smart filters", every: true, fixed: true, values: (m, v) => SMART.filter(({ fits }) => fits(m, v)).map(({ value }) => value) },
   { key: "familyBasedOutOf", title: "Family based out of", values: field("familyBasedOutOf"), labels: "countries" },
   { key: "managedBy", title: "Profile posted by", values: field("managedBy"), labels: "managedBy" },
-  { key: "activity", title: "Activity on site", fixed: true, values: (m) => ACTIVITY.filter(({ days }) => within(m.lastActiveAt, days)).map(({ value }) => value) },
+  { key: "activity", title: "Activity on site", fixed: true, values: (m, v) => ACTIVITY.filter(({ days }) => activeWithin(m, v, days)).map(({ value }) => value) },
   { key: "religion", title: "Religion", values: field("religion"), labels: "religion" },
   { key: "motherTongue", title: "Mother tongue", values: field("motherTongue"), labels: "motherTongue" },
   { key: "castGroup", title: "Caste group", values: (m, v) => [v.castGroups.get(m.cast)] },

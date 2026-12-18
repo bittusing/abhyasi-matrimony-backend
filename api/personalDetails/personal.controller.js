@@ -255,6 +255,21 @@ module.exports = {
       });
     }
   },
+  /** Saves the member's "Add interests" picks: up to 5 short keys such as "gym" or "meditation". */
+  saveVibes: async (req, res) => {
+    try {
+      const vibes = req.body?.vibes;
+      const valid = Array.isArray(vibes) && vibes.length <= 5 && vibes.every((v) => typeof v === "string" && /^[a-z_]{2,30}$/.test(v));
+      if (!valid) return res.status(400).send({ code: "CH400", status: "failed", err: "Pick up to 5 interests." });
+      const unique = [...new Set(vibes)];
+      await lifestyleSchema.updateOne({ clientID: req.userId }, { $set: { vibes: unique } }, { upsert: true });
+      res.send({ code: "CH200", status: "success", message: "Interests saved.", vibes: unique });
+    } catch (error) {
+      console.error("saveVibes:", error.message);
+      res.status(400).send({ code: "CH400", status: "failed", err: "Could not save your interests. Please try again." });
+    }
+  },
+
   getUserProfileData: async (req, res) => {
     try {
       let id = req.userId;
@@ -347,6 +362,7 @@ module.exports = {
           "timeOfBirth": personalDetailsData?.timeOfBirth
         },
         "lifeStyleData": {
+          "vibes": lifeStyleData?.vibes || [],
           "habits": lifeStyleData?.habits,
           "assets": lifeStyleData?.assets,
           "movies": lifeStyleData?.movies,

@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const { albumOpen } = require("./privacyRules");
 
 /**
  * Photo privacy. A member can show photos to everybody ("all") or only to members they showed interest in,
@@ -24,10 +25,17 @@ function openPhotos(owner) {
 
 const canSeePhotos = (owner, viewer) => !isPrivate(owner) || viewer.id === String(owner._id) || viewer.photosFrom.has(String(owner._id));
 
-/** What one member sees of another member's photos. */
+/**
+ * What one member sees of another member's photos. With album privacy (an advanced privacy setting) a viewer
+ * who may not see the album gets only the main photo: `albumLocked`, with `albumReason` and `photoCount`.
+ */
 function photosFor(owner, viewer) {
-  if (canSeePhotos(owner, viewer)) return { profilePic: openPhotos(owner), photosHidden: false };
-  return { profilePic: [], photosHidden: Boolean(owner.profilePic?.length) };
+  if (!canSeePhotos(owner, viewer)) return { profilePic: [], photosHidden: Boolean(owner.profilePic?.length) };
+  const photos = openPhotos(owner);
+  const album = albumOpen(owner, viewer);
+  if (album.open || photos.length < 2) return { profilePic: photos, photosHidden: false };
+  const main = photos.find((photo) => photo.primary) || photos[0];
+  return { profilePic: [main], photosHidden: false, albumLocked: true, albumReason: album.reason, photoCount: photos.length };
 }
 
 const primaryPhotoId = (photos) => (photos.find((photo) => photo.primary) || photos[0])?.id || null;

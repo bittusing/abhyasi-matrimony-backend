@@ -5,6 +5,7 @@ const { adminProtectedRoute } = require("../../middlewares/auth");
 router.use(adminProtectedRoute);
 
 router.get("/overview", admin.getOverview);
+router.get("/money", admin.getMoney);
 
 router.get("/members", admin.getMembers);
 router.get("/members/export", admin.exportMembers);
@@ -50,5 +51,20 @@ router.patch("/successStories/:id", async (req, res) => {
     res.status(400).send({ code: "CH400", status: "failed", message: error.message, err: { msg: error.message } });
   }
 });
+
+// Add-on packs (spotlights) sold on their own, and who bought them
+const addonPacks = require("../../services/addons/addonService");
+const adminRoute = (work) => async (req, res) => {
+  try {
+    res.send({ code: "CH200", status: "success", ...(await work(req)) });
+  } catch (error) {
+    res.status(error.status || 400).send({ code: `CH${error.status || 400}`, status: "failed", message: error.message, err: { msg: error.message } });
+  }
+};
+router.get("/addonPacks", adminRoute(async () => ({ packs: await addonPacks.adminList() })));
+router.post("/addonPacks", adminRoute(async (req) => ({ message: "Pack added", pack: await addonPacks.adminCreate(req.body) })));
+router.patch("/addonPacks/:id", adminRoute(async (req) => ({ message: "Pack updated", pack: await addonPacks.adminUpdate(req.params.id, req.body) })));
+router.delete("/addonPacks/:id", adminRoute(async (req) => ({ message: "Pack switched off", pack: await addonPacks.adminDeactivate(req.params.id) })));
+router.get("/addonPurchases", adminRoute(async (req) => addonPacks.adminPurchases(req.query)));
 
 module.exports = router;

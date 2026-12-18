@@ -20,6 +20,11 @@ const interestSchema = new mongoose.Schema({
     required: true,
   },
   isSuper: Boolean, // a Super Interest is shown first to the member who gets it
+  isFiltered: Boolean, // the sender does not fit the receiver's criteria: kept under "Filtered interests"
+  reminderCount: { type: Number, default: 0 }, // reminders the sender sent while the interest was waiting
+  lastRemindedAt: Date,
+  // Opening messages already posted for this pair: the sender's with the interest, the receiver's with the acceptance
+  openingSent: { interest: Boolean, acceptance: Boolean },
 });
 
 interestSchema.index({ requester_id: 1, receiver_id: 1 });

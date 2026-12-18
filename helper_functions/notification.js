@@ -1,5 +1,6 @@
 const admin = require("firebase-admin");
 const userSchema = require("../schemas/user.schema");
+const { appKindOf, appAllows } = require("../services/members/notificationPrefs");
 
 /**
  * Push notifications need a Firebase service account. Put its JSON (or the JSON encoded as base64)
@@ -20,11 +21,16 @@ if (process.env.FIREBASE_SERVICE_ACCOUNT) {
 // The phone no longer has the app, or the token belongs to another app.
 const GONE = ["messaging/registration-token-not-registered", "messaging/invalid-registration-token"];
 
-async function sendNotificationToUser(userId, title, body) {
+/**
+ * Push to one member. `kind` is the app notification setting it falls under (see notificationPrefs);
+ * by default it is worked out from the title. Members who switched that kind off get no push.
+ */
+async function sendNotificationToUser(userId, title, body, kind = appKindOf(title)) {
   if (!ready) return "Push notifications are not set up.";
   try {
-    const user = await userSchema.findById(userId).select("-_id fcmToken").lean();
+    const user = await userSchema.findById(userId).select("-_id fcmToken notificationPrefs").lean();
     if (!user?.fcmToken) return "FCM token not found.";
+    if (!appAllows(user, kind)) return "Turned off by the member.";
     return await admin.messaging().send({ notification: { title, body }, token: user.fcmToken });
   } catch (error) {
     if (GONE.includes(error.code)) await userSchema.updateOne({ _id: userId }, { fcmToken: null }).catch(() => {});

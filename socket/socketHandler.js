@@ -1,5 +1,14 @@
 const jwt = require("jsonwebtoken");
 const chatService = require("../api/chatController/chat.service");
+const userSchema = require("../schemas/user.schema");
+const { PRIVACY_FIELDS, settingOf } = require("../helper_functions/privacyRules");
+
+/** Members among these who chose "Hide From All" for their last seen: their online status is not shared. */
+async function hidingPresence(ids) {
+  if (!ids.length) return new Set();
+  const users = await userSchema.find({ _id: { $in: ids }, lastSeenPrivacy: "none" }).select(PRIVACY_FIELDS).lean();
+  return new Set(users.filter((user) => settingOf(user, "lastSeenPrivacy") === "none").map(({ _id }) => String(_id)));
+}
 
 /**
  * Live chat. Every device of a member joins the room with the member's id, so all open tabs stay in step.
@@ -25,7 +34,11 @@ module.exports = (io) => {
     const { userId } = socket;
     socket.join(userId);
     connections.set(userId, (connections.get(userId) || 0) + 1);
-    if (connections.get(userId) === 1) io.to(presenceRoom(userId)).emit("user_online", { userId });
+    if (connections.get(userId) === 1) {
+      hidingPresence([userId])
+        .then((hiding) => hiding.size || io.to(presenceRoom(userId)).emit("user_online", { userId }))
+        .catch((error) => console.error("Presence:", error.message));
+    }
 
     const watch = (ids) => {
       ids.forEach((id) => socket.join(presenceRoom(id)));
@@ -33,13 +46,21 @@ module.exports = (io) => {
     };
     chatService
       .getChatPartners(userId)
-      .then((ids) => socket.emit("online_users", { userIds: watch(ids) }))
+      .then(async (ids) => {
+        const online = watch(ids);
+        const hiding = await hidingPresence(online);
+        socket.emit("online_users", { userIds: online.filter((id) => !hiding.has(id)) });
+      })
       .catch((error) => console.error("Chat partners:", error.message));
 
     /** Sent by a chat window that is opened for the first time with somebody. */
     socket.on("watch_user", (data) => {
       const id = typeof data?.userId === "string" ? data.userId.slice(0, 40) : "";
-      if (id && watch([id]).length) socket.emit("user_online", { userId: id });
+      if (id && watch([id]).length) {
+        hidingPresence([id])
+          .then((hiding) => hiding.size || socket.emit("user_online", { userId: id }))
+          .catch(() => {});
+      }
     });
 
     socket.on("send_message", async (data = {}) => {

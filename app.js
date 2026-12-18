@@ -74,6 +74,8 @@ const io = new Server(server, {
   allowEIO3: true,
 });
 require("./socket/socketHandler")(io);
+require("./helper_functions/realtime").setIO(io);
+require("./services/alerts/emailAlerts").start(); // daily Match / Visitor Alert mails, only with ALERT_JOBS=on
 
 server.keepAliveTimeout = 65000; // longer than nginx keeps its connections
 server.listen(process.env.APP_PORT || 3856, () => console.log(`Server is running on port ${process.env.APP_PORT || 3856}`));

@@ -5,21 +5,24 @@ const notificationSchema = require("../schemas/notification.schema");
 const membershipService = require("../services/membership/membershipService");
 const { addLabels, displayName } = require("./profileLabels");
 const { photosFor } = require("./photoAccess");
+const { lastSeenFor } = require("./privacyRules");
+const { livesAbroad } = require("./money");
 const _ = require("lodash");
 
 const CARD_DETAILS = "-_id clientID dob cast height city state country income gender occupation education.qualification maritalStatus managedBy";
-const CARD_ACCOUNT = "name heartsId profilePic.id profilePic.s3Link profilePic.primary isVerified kycStatus memberShipExpiryDate planBenefits.flags.goldBadge lastActiveAt createdAt photoPrivacy spotlightUntil";
+const CARD_ACCOUNT = "name heartsId planName profilePic.id profilePic.s3Link profilePic.primary isVerified kycStatus memberShipExpiryDate planBenefits.flags.goldBadge planBenefits.flags.privacyFilters lastActiveAt createdAt photoPrivacy spotlightUntil albumPrivacy lastSeenPrivacy";
 
 const setOf = (ids) => new Set((ids || []).map(String));
 
 /** What the signed-in member has done so far. Decides who they see and how each card looks. */
 async function getViewer(userId) {
-  const [user, sent, received, sharedBy, photoAsked] = await Promise.all([
-    userSchema.findById(userId).select("blockList ignoreList shortlistedProfiles memberShipExpiryDate").lean(),
+  const [user, sent, received, sharedBy, photoAsked, details] = await Promise.all([
+    userSchema.findById(userId).select("blockList ignoreList shortlistedProfiles memberShipExpiryDate planBenefits.flags.photoAlbum countryCode").lean(),
     interestSchema.find({ requester_id: userId }).select("-_id receiver_id status isSuper").lean(),
     interestSchema.find({ receiver_id: userId }).select("-_id requester_id status isSuper").lean(),
     userSchema.distinct("_id", { contactSharedWith: String(userId) }),
     userSchema.distinct("_id", { photoRequests: String(userId) }),
+    personalDetailsSchema.findOne({ clientID: userId }).select("-_id country").lean(),
   ]);
   const accepted = sent.filter(({ status }) => status === "accept").map(({ receiver_id }) => receiver_id);
   return {
@@ -37,6 +40,10 @@ async function getViewer(userId) {
     contactSharedBy: setOf(sharedBy),
     photoAsked: setOf(photoAsked),
     isMembershipActive: membershipService.isActive(user),
+    // "Photo album access": sees all photos of members who show their album only to paid members
+    photoAlbum: membershipService.hasBenefit(user, "photoAlbum"),
+    // Incomes are shown in dollars to members abroad
+    abroad: livesAbroad({ country: details?.country, countryCode: user?.countryCode }),
   };
 }
 
@@ -60,9 +67,10 @@ async function getCards(ids, viewer) {
       heartsId: account.heartsId,
       displayName: displayName(account.name),
       ...photosFor(account, viewer),
-      lastActiveAt: account.lastActiveAt,
+      lastActiveAt: lastSeenFor(account, { accepted: viewer.sentInterests.get(id) === "accept" || viewer.receivedInterests.get(id) === "accept" }),
       joinedAt: account.createdAt,
       isPaid: membershipService.isActive(account),
+      planName: membershipService.isActive(account) ? account.planName || null : null,
       isVerified: account.kycStatus === "verified",
       goldBadge: membershipService.hasBenefit(account, "goldBadge"),
       photoRequested: viewer.photoAsked.has(id),
@@ -76,7 +84,7 @@ async function getCards(ids, viewer) {
       isMembershipActive: viewer.isMembershipActive, // the viewer's plan
     });
   }
-  return addLabels(cards);
+  return addLabels(cards, { viewerAbroad: viewer.abroad });
 }
 
 module.exports = {

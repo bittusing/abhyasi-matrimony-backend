@@ -20,7 +20,8 @@ const { MEMBERS, STATUSES, listMembers, exportMembers, memberId } = require("../
 const { sendEmail } = require("../../helper_functions/sendEmail");
 const notification = require("../../helper_functions/notification");
 const { signedSrcmPath } = require("../../helper_functions/signedFile");
-const { openPhotos, plainId } = require("../../helper_functions/photoAccess");
+const { openPhotos, primaryPhotoId, plainId } = require("../../helper_functions/photoAccess");
+const AddonPurchase = require("../../schemas/addonPurchase.schema");
 const { s3Delete } = require("../../helper_functions/s3Helper");
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -46,8 +47,8 @@ const paging = ({ page, limit }) => {
 
 /** Members for a list of ids, as short rows for tables */
 const namesOf = async (ids) => {
-  const users = await userSchema.find({ _id: { $in: ids.filter(Boolean) } }).select("name heartsId phoneNumber countryCode").lean();
-  return new Map(users.map((user) => [String(user._id), user]));
+  const users = await userSchema.find({ _id: { $in: ids.filter(Boolean) } }).select("name heartsId phoneNumber countryCode profilePic photoPrivacy").lean();
+  return new Map(users.map(({ profilePic, photoPrivacy, ...user }) => [String(user._id), { ...user, photoId: primaryPhotoId(openPhotos({ _id: user._id, profilePic, photoPrivacy })) || null }]));
 };
 
 const findMember = async (id) => {
@@ -276,13 +277,64 @@ module.exports = {
   // ---- Payments and feedback ----
   getPayments: handle(async (req, res) => {
     const { page, limit, skip } = paging(req.query);
-    const query = req.query.type === "paid" ? { order_amount: { $gt: 0 } } : req.query.type === "free" ? { gateway_type: "FREE" } : {};
+    const PAID = { order_status: "PAID", order_amount: { $gt: 0 } };
+    const query =
+      {
+        paid: PAID,
+        plans: { ...PAID, "notes.addon_pack_id": { $exists: false } },
+        packs: { ...PAID, "notes.addon_pack_id": { $exists: true } },
+        free: { gateway_type: "FREE" },
+      }[req.query.type] || {};
     const [rows, total] = await Promise.all([
-      paymentAuditSchema.find(query).sort({ timeStamp: -1 }).skip(skip).limit(limit).select("gateway_type gateway_order_id order_id order_amount order_currency order_status user_id activatedAt timeStamp notes.plan_name payment_details.paymentMethod payment_details.paymentId").lean(),
+      paymentAuditSchema.find(query).sort({ timeStamp: -1 }).skip(skip).limit(limit).select("gateway_type gateway_order_id order_id order_amount order_currency order_status user_id activatedAt timeStamp notes.plan_name notes.addon_pack_id payment_details.paymentMethod payment_details.paymentId").lean(),
       paymentAuditSchema.countDocuments(query),
     ]);
     const members = await namesOf(rows.map(({ user_id }) => user_id));
     return ok(res, { payments: rows.map((row) => ({ ...row, member: members.get(String(row.user_id)) || null })), total, page, limit });
+  }),
+
+  /**
+   * Money at a glance, per currency: everything received, this month, today, and what Razorpay still has to pay out.
+   * Razorpay pays into the bank about 2 working days after a payment, so the last 3 days are counted as "on the way".
+   */
+  getMoney: handle(async (req, res) => {
+    const now = new Date();
+    const IST = 5.5 * 60 * 60 * 1000;
+    const istNow = new Date(now.getTime() + IST);
+    const today = new Date(Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate()) - IST);
+    const month = new Date(Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), 1) - IST);
+    const onTheWay = new Date(now.getTime() - 3 * DAY);
+    const sumSince = (from) => ({ $sum: { $cond: [{ $gte: ["$timeStamp", from] }, "$order_amount", 0] } });
+    const [paid, waiting, recentRows] = await Promise.all([
+      paymentAuditSchema.aggregate([
+        { $match: { order_status: "PAID", order_amount: { $gt: 0 } } },
+        {
+          $group: {
+            _id: "$order_currency",
+            received: { $sum: "$order_amount" },
+            payments: { $sum: 1 },
+            month: sumSince(month),
+            today: sumSince(today),
+            onTheWay: sumSince(onTheWay),
+            packs: { $sum: { $cond: [{ $ifNull: ["$notes.addon_pack_id", false] }, "$order_amount", 0] } },
+          },
+        },
+      ]),
+      // Members who opened the payment for a pack in the last 2 days but did not finish it
+      AddonPurchase.aggregate([
+        { $match: { status: "created", createdAt: { $gte: new Date(now.getTime() - 2 * DAY) } } },
+        { $group: { _id: "$currency", amount: { $sum: "$amount" }, count: { $sum: 1 } } },
+      ]),
+      paymentAuditSchema.find({ order_status: "PAID", order_amount: { $gt: 0 } }).sort({ timeStamp: -1 }).limit(5)
+        .select("order_amount order_currency timeStamp notes.plan_name notes.addon_pack_id user_id payment_details.paymentId").lean(),
+    ]);
+    const members = await namesOf(recentRows.map(({ user_id }) => user_id));
+    const byCurrency = (list) => list.sort((a, b) => (a._id === "INR" ? -1 : b._id === "INR" ? 1 : 0));
+    return ok(res, {
+      currencies: byCurrency(paid).map(({ _id, ...rest }) => ({ currency: _id || "INR", ...rest, plans: rest.received - rest.packs })),
+      waiting: byCurrency(waiting).map(({ _id, amount, count }) => ({ currency: _id || "INR", amount, count })),
+      recent: recentRows.map((row) => ({ ...row, member: members.get(String(row.user_id)) || null })),
+    });
   }),
 
   getReviews: handle(async (req, res) => {

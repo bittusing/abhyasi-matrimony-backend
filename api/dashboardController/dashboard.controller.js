@@ -1,4 +1,5 @@
 const _ = require("lodash");
+const { currencyForMember } = require("../../helper_functions/money");
 const mongoose = require("mongoose");
 const userSchema = require("../../schemas/user.schema");
 const memberShipListSchema = require("../../schemas/membershipDetails.schema");
@@ -289,8 +290,8 @@ module.exports = {
   },
   // ---- Membership ----
   getMembershipList: handle(async (req, res) => {
-    const user = await userSchema.findById(req.userId).select("countryCode").lean();
-    const currency = user?.countryCode === "+91" ? "INR" : "USD";
+    // Rupees in India, dollars abroad (by the profile country, else the phone code)
+    const currency = await currencyForMember(req.userId);
     const plans = await memberShipListSchema.find({ currency, isActive: true }).sort({ sortOrder: 1, membershipAmount: 1 }).lean();
     return res.send(plans.map(membershipService.toPublicPlan));
   }),

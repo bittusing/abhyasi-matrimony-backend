@@ -120,8 +120,11 @@ const summary = (astro, details) => ({
   gender: details.gender,
 });
 
-/** Kundli Milan between the viewer and another member. */
-async function matchWith(userId, targetId) {
+/**
+ * Kundli Milan between the viewer and another member. The score and verdict are free; the full report
+ * (koota by koota, doshas) costs one Kundli Milan from the plan or a pack, once per member: `full`.
+ */
+async function matchWith(userId, targetId, { full = false } = {}) {
   if (!mongoose.isValidObjectId(String(targetId || ""))) throw new Error("This profile was not found.");
   const [mine, theirs] = await Promise.all([detailsOf(userId), detailsOf(targetId)]);
   if (!theirs) throw new Error("This profile was not found.");
@@ -132,13 +135,27 @@ async function matchWith(userId, targetId) {
   const boyIsMe = mine.gender === "M" || (mine.gender !== "F" && theirs.gender === "F");
   const [boy, girl] = boyIsMe ? [a, b] : [b, a];
   const result = matchKundli({ ...boy.moon, manglik: boy.manglik }, { ...girl.moon, manglik: girl.manglik });
-  return {
-    available: true,
-    ...result,
+  const people = {
     you: { ...summary(a, mine), role: boyIsMe ? "boy" : "girl" },
     them: { ...summary(b, theirs), role: boyIsMe ? "girl" : "boy" },
   };
+  const tid = String(targetId);
+  let me = await userSchema.findById(userId).select("kundliUnlocked memberShipExpiryDate balances addonBalances").lean();
+  let unlocked = (me?.kundliUnlocked || []).includes(tid);
+  if (full && !unlocked) {
+    const spent = await addons().spendOne(userId, "kundliMatches", { match: { kundliUnlocked: { $ne: tid } }, update: { $addToSet: { kundliUnlocked: tid } } });
+    if (spent) me = spent;
+    else if (!(await userSchema.exists({ _id: userId, kundliUnlocked: tid }))) {
+      throw Object.assign(new Error("You have no Kundli Milan left. Buy a Kundli Milan pack."), { upgradeRequired: true });
+    }
+    unlocked = true;
+  }
+  const kundliLeft = me ? addons().left(me, "kundliMatches") : 0;
+  if (!unlocked) return { available: true, locked: true, kundliLeft, score: result.score, max: result.max, verdict: result.verdict, ...people };
+  return { available: true, locked: false, kundliLeft, ...result, ...people };
 }
+// Loaded late: the add-on service pulls in membership, which must not load the astro service back.
+const addons = () => require("../addons/addonService");
 
 /** Adds `gunas` (score out of 36) to cards when both sides have enough birth details. */
 async function addGunas(userId, cards) {

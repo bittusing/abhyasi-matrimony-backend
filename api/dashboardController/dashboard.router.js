@@ -46,6 +46,34 @@ router.get("/contactsSharedByMe", protectedRoute, getContactsSharedByMe);
 router.post("/shareContact", protectedRoute, shareContact);
 router.post("/requestPhoto", protectedRoute, requestPhoto);
 router.post("/spotlight", protectedRoute, startSpotlight);
+
+// Add-on packs (spotlights, Kundli matches, super interests), bought on their own with Razorpay; prices are set in the admin panel
+const addons = require("../../services/addons/addonService");
+const paymentService = require("../../services/payment/paymentService");
+const addonRoute = (work) => async (req, res) => {
+  try {
+    res.send({ code: "CH200", status: "success", ...(await work(req)) });
+  } catch (error) {
+    const status = error.status || (error.statusCode === 401 ? 500 : 400);
+    if (status >= 500) console.error(`${req.method} ${req.originalUrl}:`, error.message);
+    res.status(status).send({ code: `CH${status}`, status: "failed", err: status === 500 ? "Payment gateway error. Please try again later." : error.message });
+  }
+};
+router.get("/spotlight", protectedRoute, addonRoute((req) => addons.spotlightInfo(req.userId)));
+router.get("/addonPacks", protectedRoute, addonRoute((req) => addons.packsInfo(req.userId)));
+router.post("/addonPacks/verify", protectedRoute, addonRoute(async (req) => {
+  const result = await addons.verify(req.userId, req.body || {});
+  const { quantity, type } = result.purchase;
+  return {
+    message: result.already ? "This payment has already been added." : `${result.text} added.`,
+    already: result.already,
+    type,
+    quantity,
+    spotlightsLeft: result.spotlightsLeft,
+    balances: result.balances,
+  };
+}));
+router.post("/addonPacks/:id/order", protectedRoute, addonRoute((req) => addons.createOrder(req.userId, req.params.id, paymentService)));
 router.get("/getAcceptanceProfiles/:type", protectedRoute, getAcceptanceData);
 router.get("/activityCounts", protectedRoute, getActivityCounts);
 router.get("/getjustJoined", protectedRoute, getJustJoined);

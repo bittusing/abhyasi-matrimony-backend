@@ -27,7 +27,8 @@ const lifestyleSchema = new mongoose.Schema({
   ownAHouse:String,
   ownACar:String,
   foodICook:String,
-
+  // up to 5 picks from the app's "Add interests" list, e.g. ["gym", "meditation"]
+  vibes: [String],
 });
 
 // Fields that queries search by

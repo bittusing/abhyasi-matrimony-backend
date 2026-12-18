@@ -3,6 +3,7 @@ const personalDetailsSchema = require("../../schemas/personalDetails.schema");
 const interestSchema = require("../../schemas/interest.schema");
 const notificationSchema = require("../../schemas/notification.schema");
 const { getViewer, getCards } = require("../../helper_functions/getUsers");
+const { addReminderInfo } = require("./reminderService");
 
 const newestFirst = (list) => [...(list || [])].reverse().map(String);
 
@@ -12,6 +13,8 @@ const newestFirst = (list) => [...(list || [])].reverse().map(String);
  */
 const LISTS = {
   interestReceived: { type: "interestReceived", from: "received", status: "new" },
+  // Waiting interests from members who do not fit the receiver's criteria (privacy setting)
+  filteredInterests: { type: "filteredInterests", from: "received", status: "new", filtered: true },
   accepted: { type: "acceptedMe", from: "sent", status: "accept" },
   acceptedByMe: { type: "acceptedByMe", from: "received", status: "accept" },
   interestSent: { type: "interestSent", from: "sent", status: "new" },
@@ -35,7 +38,7 @@ async function loadLists(userId, names) {
     getViewer(userId),
     fields.length ? userSchema.findById(userId).select(fields.join(" ")).lean() : null,
     needsInterests("sent") ? interestSchema.find({ requester_id: userId }).select("receiver_id status timeStamp respondedAt").lean() : [],
-    needsInterests("received") ? interestSchema.find({ receiver_id: userId }).select("requester_id status isSuper timeStamp respondedAt").lean() : [],
+    needsInterests("received") ? interestSchema.find({ receiver_id: userId }).select("requester_id status isSuper isFiltered timeStamp respondedAt").lean() : [],
   ]);
   const isWaitingSuper = ({ isSuper, status }) => Number(Boolean(isSuper) && status === "new");
   const latest = (a, b) => new Date(b.respondedAt || b.timeStamp) - new Date(a.respondedAt || a.timeStamp);
@@ -44,13 +47,15 @@ async function loadLists(userId, names) {
   const interests = {
     sent: sent.sort(latest).map((each) => ({ id: String(each.receiver_id), status: each.status, at: at(each) })),
     // Super Interests stay on top until they are answered.
-    received: received.sort((a, b) => isWaitingSuper(b) - isWaitingSuper(a) || latest(a, b)).map((each) => ({ id: String(each.requester_id), status: each.status, at: at(each) })),
+    received: received.sort((a, b) => isWaitingSuper(b) - isWaitingSuper(a) || latest(a, b)).map((each) => ({ id: String(each.requester_id), status: each.status, at: at(each), filtered: Boolean(each.isFiltered) })),
   };
   const dates = {};
 
   const result = {};
-  for (const { name, field, from, status, keepBlocked, keepDeclined } of lists) {
-    const matching = from && from !== "shared" ? interests[from].filter((each) => each.status === status) : [];
+  for (const { name, field, from, status, filtered, keepBlocked, keepDeclined } of lists) {
+    // Waiting received interests are either in "Received" or, when filtered by privacy, in "Filtered interests".
+    const inList = (each) => each.status === status && (from !== "received" || status !== "new" || Boolean(each.filtered) === Boolean(filtered));
+    const matching = from && from !== "shared" ? interests[from].filter(inList) : [];
     if (matching.length) dates[name] = new Map(matching.map(({ id, at: when }) => [id, when]));
     const ids = field ? newestFirst(user?.[field]) : from === "shared" ? [...viewer.contactSharedBy] : matching.map(({ id }) => id);
     result[name] = [...new Set(ids)].filter((id) => (keepBlocked || !viewer.blocked.has(id)) && (keepDeclined || !viewer.declined.has(id)));
@@ -83,6 +88,8 @@ async function getActivityList(userId, name, { page, limit } = {}) {
   const profiles = await getCards(shown, viewer);
   const when = dates[name];
   if (when) for (const card of profiles) if (when.get(String(card.clientID))) card.actionAt = when.get(String(card.clientID));
+  if (name === "interestSent") await addReminderInfo(userId, profiles, "sent");
+  if (name === "interestReceived") await addReminderInfo(userId, profiles, "received");
   return {
     profiles,
     total: all.length,
