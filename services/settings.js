@@ -1,6 +1,6 @@
 const settingSchema = require("../schemas/setting.schema");
 
-const DEFAULTS = { supportEmail: "connectinghearts.helpdesk@gmail.com", supportPhone: "+91-9450312512" };
+const DEFAULTS = { supportEmail: "abhyasihelpdesk@gmail.com", supportPhone: "+91-7348447815" };
 const TTL = 60 * 1000;
 let cache = { data: null, expires: 0 };
 

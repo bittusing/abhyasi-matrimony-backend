@@ -6,6 +6,36 @@ const personalDetailsSchema = require("../../schemas/personalDetails.schema");
 const { openPhotos } = require("../../helper_functions/photoAccess");
 const { toCodes } = require("../../helper_functions/lookups");
 const { checkDob } = require("../../helper_functions/ageLimits");
+const critical = require("../../services/members/criticalEdits");
+
+const NUMBER_OWNERS = ["self", "parent", "sibling", "relative", "other"];
+const HOROSCOPE_MATCH = ["must", "not_necessary"];
+const failed = (res, err) => res.status(400).send({ code: "CH400", status: "failed", err });
+/** Free text: trimmed, at most `max` characters; empty clears the field. Undefined stays undefined (not sent). */
+const text = (value, max) => (value === undefined ? undefined : String(value ?? "").trim().slice(0, max));
+/** A LinkedIn profile link, or "" to clear it. Throws for anything else. */
+function linkedIn(value) {
+  if (value === undefined) return undefined;
+  const raw = String(value ?? "").trim();
+  if (!raw) return "";
+  const url = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error("Please enter your LinkedIn profile link, like linkedin.com/in/your-name");
+  }
+  if (!/(^|\.)linkedin\.com$/i.test(parsed.hostname) || parsed.pathname.length < 4 || raw.length > 200) {
+    throw new Error("Please enter your LinkedIn profile link, like linkedin.com/in/your-name");
+  }
+  return `https://${parsed.hostname.toLowerCase()}${parsed.pathname.replace(/\/+$/, "")}`;
+}
+/** A person's name: letters, spaces, dots, apostrophes and hyphens, up to 60 characters. */
+function personName(value, label) {
+  const name = text(value, 60);
+  if (name && !/^[\p{L}][\p{L} .'-]*$/u.test(name)) throw new Error(`Please enter ${label} using letters only.`);
+  return name;
+}
 
 /** Gender and date of birth must be real and old enough; gender is fixed once the profile is verified. */
 const checkIdentity = async (userId, { gender, dob }) => {
@@ -35,6 +65,16 @@ module.exports = {
       await checkIdentity(req.userId, body || {});
     } catch (err) {
       return res.status(400).send({ code: "CH400", status: "failed", err: err.message });
+    }
+    // After registration, date of birth and marital status can be changed only once each.
+    let criticalPlan = null;
+    if ((body?.dob !== undefined || body?.maritalStatus !== undefined) && (await critical.isRegistered(req.userId))) {
+      try {
+        criticalPlan = await critical.planCriticalEdit(req.userId, { dob: body.dob, maritalStatus: body.maritalStatus, gender: body.gender });
+      } catch (err) {
+        return failed(res, err.message);
+      }
+      body = { ...body, dob: undefined, maritalStatus: undefined };
     }
     try {
       let pdObj={
@@ -69,6 +109,7 @@ module.exports = {
 
       await personalDetailsSchema.findOneAndUpdate(
         { clientID: req.userId }, await toCodes(pdObj), { upsert: true });
+      if (criticalPlan) await critical.applyCriticalEdit(req.userId, criticalPlan);
       // "About me" from registration belongs to the account.
       if (typeof body.description === "string" && body.description.trim()) {
         await userSchema.updateOne({ _id: req.userId }, { description: body.description.trim().slice(0, 4000) });
@@ -125,15 +166,13 @@ module.exports = {
         let updateData = await personalDetailsSchema.updateOne({ "clientID": id }, await toCodes(personalDetailsbody))
       }
       else if (body.section == "critical") {
+        // Date of birth and marital status: each may be changed once after registration.
         try {
-          await checkIdentity(id, { dob: body?.dob ?? null });
+          const plan = await critical.planCriticalEdit(id, { dob: body?.dob, maritalStatus: body?.maritalStatus, haveChildren: body?.haveChildren });
+          await critical.applyCriticalEdit(id, plan);
         } catch (err) {
-          return res.status(400).send({ code: "CH400", status: "failed", err: err.message });
+          return res.status(400).send({ code: "CH400", status: "failed", err: err.message, ...(err instanceof critical.EditLimitError ? { locked: true } : {}) });
         }
-        let personalDetailsbody = {
-          "dob": new Date(body?.dob)
-        }
-        let updateData = await personalDetailsSchema.updateOne({ "clientID": id  }, await toCodes(personalDetailsbody))
       }
       else if (body.section == "about") {
         let userDetailsbody = {
@@ -164,7 +203,8 @@ module.exports = {
           "employed_in": body?.employed_in,
           "occupation": body?.occupation,
           "organisationName": body?.organisationName,
-          "interestedInSettlingAbroad":body?.interestedInSettlingAbroad
+          "interestedInSettlingAbroad":body?.interestedInSettlingAbroad,
+          "linkedInUrl": linkedIn(body?.linkedInUrl),
         }
         let updateData = await personalDetailsSchema.updateOne({ "clientID": id }, await toCodes(personalDetailsbody))
       }
@@ -184,7 +224,10 @@ module.exports = {
           "gothra": body?.gothra,
           "livingWithParents": body?.livingWithParents,
           "familyBasedOutOf": body?.familyBasedOutOf,
-          "aboutMyFamily": body?.aboutMyFamily
+          "aboutMyFamily": body?.aboutMyFamily,
+          "fatherName": personName(body?.fatherName, "your father's name"),
+          "motherName": personName(body?.motherName, "your mother's name"),
+          "familyOriginallyFrom": text(body?.familyOriginallyFrom, 80),
         }
         let updateData = await familySchema.updateOne({ "clientID": id }, familyDetailsbody, { upsert: true })
       }
@@ -194,6 +237,11 @@ module.exports = {
           "alternateEmail": body?.alternateEmail,
           "altMobileNumber": body?.altMobileNumber,
           "landline": body?.landline
+        }
+        if (body?.numberBelongsTo !== undefined) {
+          const owner = String(body.numberBelongsTo || "").toLowerCase();
+          if (owner && !NUMBER_OWNERS.includes(owner)) return failed(res, "Please choose whose number this is.");
+          contactDetailsbody.numberBelongsTo = owner || null;
         }
         let updateData = await userSchema.updateOne({ "_id": id }, contactDetailsbody)
       }
@@ -207,6 +255,11 @@ module.exports = {
           "cityOfBirth": body?.cityOfBirth,
           "stateOfBirth": body?.stateOfBirth,
           "timeOfBirth": body?.timeOfBirth,
+        }
+        if (body?.horoscopeMatch !== undefined) {
+          const match = String(body.horoscopeMatch || "");
+          if (match && !HOROSCOPE_MATCH.includes(match)) return failed(res, "Please choose whether a horoscope match is a must.");
+          kundaliDetailsbody.horoscopeMatch = match || null;
         }
         let updateData = await personalDetailsSchema.updateOne({ "clientID": id }, await toCodes(kundaliDetailsbody))
       }
@@ -274,7 +327,7 @@ module.exports = {
     try {
       let id = req.userId;
       const [userData, familyData, lifeStyleData, personalDetailsData] = await Promise.all([
-        userSchema.findById(id).select("name heartsId profilePic photoPrivacy photoRequests description email phoneNumber alternateEmail altMobileNumber landline").lean(),
+        userSchema.findById(id).select("name heartsId profilePic photoPrivacy photoRequests description email phoneNumber alternateEmail altMobileNumber landline numberBelongsTo badgeVerification.status memberShipExpiryDate planBenefits").lean(),
         familySchema.findOne({ clientID: id }).lean(),
         lifestyleSchema.findOne({ clientID: id }).lean(),
         personalDetailsSchema.findOne({ clientID: id }).lean(),
@@ -288,7 +341,8 @@ module.exports = {
           "heartsId":userData?.heartsId,
           "profilePic": openPhotos(userData),
           "photoPrivacy": userData?.photoPrivacy || "all",
-          "photoRequests": userData?.photoRequests?.length || 0
+          "photoRequests": userData?.photoRequests?.length || 0,
+          "goldBadge": require("../../services/membership/membershipService").hasBenefit(userData || {}, "goldBadge") || userData?.badgeVerification?.status === "verified",
         },
         "basic": {
           "cast": personalDetailsData?.cast,
@@ -305,7 +359,9 @@ module.exports = {
         },
         "critical": {
           "dob": personalDetailsData?.dob,
-          "maritalStatus": personalDetailsData?.maritalStatus
+          "maritalStatus": personalDetailsData?.maritalStatus,
+          "haveChildren": personalDetailsData?.haveChildren,
+          "editsLeft": critical.editsLeft(personalDetailsData),
         },
         "about": {
           "managedBy": personalDetailsData?.managedBy,
@@ -327,6 +383,7 @@ module.exports = {
           "occupation": personalDetailsData?.occupation,
           "organisationName": personalDetailsData?.organisationName,
           "interestedInSettlingAbroad": personalDetailsData?.interestedInSettlingAbroad,
+          "linkedInUrl": personalDetailsData?.linkedInUrl,
         },
         "family": {
           "familyStatus": familyData?.familyStatus,
@@ -343,6 +400,9 @@ module.exports = {
           "livingWithParents": familyData?.livingWithParents,
           "familyBasedOutOf": familyData?.familyBasedOutOf,
           "aboutMyFamily": familyData?.aboutMyFamily,
+          "fatherName": familyData?.fatherName,
+          "motherName": familyData?.motherName,
+          "familyOriginallyFrom": familyData?.familyOriginallyFrom,
         },
         "contact": {
           "email": userData?.email,
@@ -350,6 +410,7 @@ module.exports = {
           "alternateEmail": userData?.alternateEmail,
           "altMobileNumber": userData?.altMobileNumber,
           "landline": userData?.landline,
+          "numberBelongsTo": userData?.numberBelongsTo,
         },
         "horoscope": {
           "rashi": personalDetailsData?.rashi,
@@ -359,7 +420,8 @@ module.exports = {
           "countryOfBirth": personalDetailsData?.countryOfBirth,
           "stateOfBirth": personalDetailsData?.stateOfBirth,
           "cityOfBirth": personalDetailsData?.cityOfBirth,
-          "timeOfBirth": personalDetailsData?.timeOfBirth
+          "timeOfBirth": personalDetailsData?.timeOfBirth,
+          "horoscopeMatch": personalDetailsData?.horoscopeMatch,
         },
         "lifeStyleData": {
           "vibes": lifeStyleData?.vibes || [],

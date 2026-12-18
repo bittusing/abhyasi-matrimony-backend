@@ -1,7 +1,7 @@
 /**
  * Email through Amazon SES (v2). The server's IAM role gives the credentials; no keys in .env.
  *   MAIL_FROM      sender, default "Abhyasi Matrimony Info <info@abhyasimatrimony.com>" (the domain must be verified in SES)
- *   MAIL_REPLY_TO  where replies go, default support@abhyasimatrimony.com
+ *   MAIL_REPLY_TO  where replies go, default abhyasihelpdesk@gmail.com (the support inbox)
  *   AWS_REGION     SES region, default ap-south-1
  *   MAIL_MODE      "console" only logs the mail (also when IS_PROD is not TRUE, and in tests)
  * send() never throws: a mail that cannot go out is logged and reported as { sent: false }.
@@ -9,7 +9,7 @@
 const { SESv2Client, SendEmailCommand } = require("@aws-sdk/client-sesv2");
 
 const DEFAULT_FROM = "Abhyasi Matrimony Info <info@abhyasimatrimony.com>";
-const DEFAULT_REPLY_TO = "support@abhyasimatrimony.com";
+const DEFAULT_REPLY_TO = "abhyasihelpdesk@gmail.com";
 let client;
 
 const onlyLog = () => process.env.MAIL_MODE === "console" || process.env.NODE_ENV === "test" || process.env.IS_PROD !== "TRUE";

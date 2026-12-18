@@ -2,7 +2,7 @@ const argon = require("argon2");
 const userSchema = require("../../schemas/user.schema");
 const { openPhotos } = require("../../helper_functions/photoAccess");
 const personalDetailsSchema = require("../../schemas/personalDetails.schema");
-const versionSchema = require("../../schemas/app.version.schema");
+const { compareVersions, latestVersion } = require("../../services/appVersion");
 const otpSchema = require("../../schemas/otp.schema");
 const auth = require("../../middlewares/auth");
 const otpService = require("../../services/auth/otpService");
@@ -238,16 +238,15 @@ module.exports = {
     return ok(res, { message: "User deleted successfully!" });
   }),
 
+  /** Older apps ask here with their version. Any app older than the admin-set version must update. */
   checkUpdate: handle(async (req, res) => {
-    const [major, minor] = text(req.params.received_id).split(".").map(Number);
-    if (!Number.isFinite(major)) throw new Error("Please provide app's version number!");
-    const saved = await versionSchema.findOne().lean();
-    const [latestMajor, latestMinor] = (saved?.version_number || "0.0").split(".").map(Number);
-    return ok(res, {
-      message: {
-        forceUpgrade: latestMajor > major,
-        recommendUpgrade: latestMajor > major || (latestMajor === major && (latestMinor || 0) > (minor || 0)),
-      },
-    });
+    const received = text(req.params.received_id);
+    if (!/^\d+(\.\d+)*/.test(received)) throw new Error("Please provide app's version number!");
+    const latest = await latestVersion();
+    const older = Boolean(latest.version) && compareVersions(latest.version, received) > 0;
+    return ok(res, { message: { forceUpgrade: older, recommendUpgrade: older } });
   }),
+
+  /** Public: the newest app version and store links. The app shows a must-update popup when it is older. */
+  appVersion: handle(async (req, res) => ok(res, await latestVersion())),
 };

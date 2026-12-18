@@ -92,6 +92,8 @@ async function savePrefs(userId, body) {
 const APP_KIND_BY_TITLE = {
   "Profile viewed!": "profileVisitors",
   "Your profile is verified!": null,
+  "You got the verified Gold Badge!": null,
+  "Your ID proof was not approved": null,
 };
 const appKindOf = (title) => (title in APP_KIND_BY_TITLE ? APP_KIND_BY_TITLE[title] : "otherUpdates");
 const appAllows = (user, kind) => !kind || prefsOf(user).app[kind] !== false;

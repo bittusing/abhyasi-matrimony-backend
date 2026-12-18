@@ -8,7 +8,7 @@ const interestSchema = require("../../schemas/interest.schema");
 const chatSchema = require("../../schemas/chat.schema");
 const reviewSchema = require("../../schemas/review.schema");
 const deletedUserSchema = require("../../schemas/deletedUser.schema");
-const versionSchema = require("../../schemas/app.version.schema");
+const { latestVersion, saveVersion } = require("../../services/appVersion");
 const paymentAuditSchema = require("../../schemas/payment.audit.schema");
 const memberShipListSchema = require("../../schemas/membershipDetails.schema");
 const membershipService = require("../../services/membership/membershipService");
@@ -23,6 +23,7 @@ const { signedSrcmPath } = require("../../helper_functions/signedFile");
 const { openPhotos, primaryPhotoId, plainId } = require("../../helper_functions/photoAccess");
 const AddonPurchase = require("../../schemas/addonPurchase.schema");
 const { s3Delete } = require("../../helper_functions/s3Helper");
+const { forgetPhoto } = require("../../helper_functions/photos");
 
 const DAY = 24 * 60 * 60 * 1000;
 // "new" is waiting for an answer; a cancelled interest is deleted.
@@ -161,6 +162,15 @@ module.exports = {
     return ok(res, { message: "Member saved." });
   }),
 
+  /** Date of birth / marital status of a member: admins may change them any time (members only once). */
+  updateMemberCritical: handle(async (req, res) => {
+    const member = await findMember(req.params.id);
+    const critical = require("../../services/members/criticalEdits");
+    const plan = await critical.planCriticalEdit(member._id, { dob: req.body?.dob, maritalStatus: req.body?.maritalStatus }, { limited: false });
+    await critical.applyCriticalEdit(member._id, plan);
+    return ok(res, { message: "Saved." });
+  }),
+
   setMemberPassword: handle(async (req, res) => {
     const member = await findMember(req.params.id);
     const password = typeof req.body.password === "string" ? req.body.password : "";
@@ -180,7 +190,9 @@ module.exports = {
     if (!photo) throw new Error("This photo was already deleted.");
     await userSchema.updateOne({ _id: member._id }, { $pull: { profilePic: { id: photo.id } } });
     if (photo.primary) await userSchema.updateOne({ _id: member._id, "profilePic.0": { $exists: true } }, { $set: { "profilePic.0.primary": true } });
-    s3Delete(photo.s3Link, process.env.DP_BUCKET_NAME).catch((error) => console.error("Could not delete the photo file:", error.message));
+    s3Delete(photo.s3Link, process.env.DP_BUCKET_NAME)
+      .then(() => forgetPhoto(photo.s3Link))
+      .catch((error) => console.error("Could not delete the photo file:", error.message));
     return ok(res, { message: "Photo deleted." });
   }),
 
@@ -346,15 +358,19 @@ module.exports = {
 
   // ---- Settings ----
   getAdminSettings: handle(async (req, res) => {
-    const [settings, version] = await Promise.all([getSettings(), versionSchema.findOne().lean()]);
-    return ok(res, { settings, appVersion: version?.version_number || "", pushReady: notification.isPushReady() });
+    const [settings, version] = await Promise.all([getSettings(), latestVersion()]);
+    return ok(res, {
+      settings,
+      appVersion: version.version,
+      appStore: { androidUrl: version.androidUrl, iosUrl: version.iosUrl },
+      pushReady: notification.isPushReady(),
+    });
   }),
   updateAdminSettings: handle(async (req, res) => ok(res, { message: "Saved. The website and app show it within a minute.", settings: await updateSettings(req.body) })),
+  /** { version, androidUrl?, iosUrl? }: one version for Android and iOS; older apps must update. */
   updateAppVersion: handle(async (req, res) => {
-    const version = text(req.body.version, 20);
-    if (!/^\d+\.\d+(\.\d+)?$/.test(version)) throw new Error("Please enter a version like 1.2.0.");
-    await versionSchema.findOneAndUpdate({}, { version_number: version }, { upsert: true });
-    return ok(res, { message: "App version saved." });
+    const saved = await saveVersion({ version: text(req.body.version, 20), androidUrl: req.body.androidUrl, iosUrl: req.body.iosUrl });
+    return ok(res, { message: "App version saved. Older apps now ask members to update.", ...saved });
   }),
 
   // ---- Messages to members ----

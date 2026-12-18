@@ -18,5 +18,6 @@ router.patch("/updateLastActiveScreen/:screen", protectedRoute, user.updateLastA
 router.delete("/deleteProfile", protectedRoute, user.deleteProfile);
 router.delete("/deleteUser/:phone", adminProtectedRoute, user.deleteUser);
 router.get("/checkUpdate/:received_id", user.checkUpdate);
+router.get("/appVersion", user.appVersion);
 
 module.exports = router;

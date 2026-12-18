@@ -458,7 +458,7 @@ test("admin: settings change for everybody, members can be managed", async () =>
   const member = await makeMember({ isVerified: false, screenName: "underVerification", name: "=cmd Formula" });
   const call = (method, url, body) => api(method, `/chAdmin${url}`, { token: admin.token, body });
 
-  assert.equal((await api("GET", "/settings")).body.data.supportEmail, "connectinghearts.helpdesk@gmail.com");
+  assert.equal((await api("GET", "/settings")).body.data.supportEmail, "abhyasihelpdesk@gmail.com");
   assert.equal((await call("POST", "/settings", { supportEmail: "nope", supportPhone: "+91-9876543210" })).status, 400);
   assert.equal((await call("POST", "/settings", { supportEmail: "help@example.com", supportPhone: "+91-9876543210" })).status, 200);
   assert.deepEqual((await api("GET", "/settings")).body.data, { supportEmail: "help@example.com", supportPhone: "+91-9876543210" });
@@ -508,8 +508,8 @@ const yearsAgo = (years, days = 0) => {
 };
 
 test("age limits: a man must be 21 and a woman 18, and gender is fixed after verification", async () => {
-  const fresh = await makeMember({ isVerified: false });
-  await Personal.deleteMany({ clientID: fresh.id }); // a member who has just signed up
+  const fresh = await makeMember({ isVerified: false, screenName: "personaldetails" });
+  await Personal.deleteMany({ clientID: fresh.id }); // a member who has just signed up (still registering)
   const save = async (body, member = fresh) => (await api("PATCH", "/personalDetails", { token: member.token, body })).status;
   assert.equal(await save({ gender: "M", dob: yearsAgo(21, 2) }), 400, "a man of 20");
   assert.equal(await save({ gender: "M", dob: yearsAgo(21) }), 200, "a man who turns 21 today");
@@ -1071,4 +1071,233 @@ test("contact alert emails: interest received and accepted, not when switched of
   assert.equal((await send(second, other)).status, 200);
   assert.equal(await mailed(other, ".+ has sent you an interest", 800), false, "switched off by admins");
   assert.equal((await api("DELETE", "/chAdmin/emailTemplates/interestReceived", { token: admin.token })).status, 200);
+});
+
+test("hard delete removes the member's photos and ID proof; hiding the profile keeps them", async () => {
+  const image = await sharp({ create: { width: 700, height: 700, channels: 3, background: "#6e0a2c" } }).jpeg().toBuffer();
+  const upload = async (member, url, field) => {
+    const form = new FormData();
+    form.append(field, new Blob([image], { type: "image/jpeg" }), "p.jpg");
+    form.append("primary", "true");
+    return api("POST", url, { token: member.token, raw: form });
+  };
+  const there = (...parts) => fs.existsSync(path.join(storage, ...parts));
+  const gone = async (...parts) => {
+    for (let i = 0; i < 40 && there(...parts); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+    return !there(...parts);
+  };
+
+  const member = await makeMember();
+  const photo = await upload(member, "/profile/uploadProfilePic", "profilePhoto");
+  assert.equal(photo.status, 200, JSON.stringify(photo.body));
+  const key = (await User.findById(member.id).lean()).profilePic[0].s3Link;
+  assert.equal((await api("GET", `/profile/file/${member.id}/${photo.body.id}?w=400`)).status, 200); // makes a cached copy
+  const proof = await upload(member, "/srcmDetails/uploadSrcmId", "srcmPhoto");
+  assert.equal(proof.status, 200, JSON.stringify(proof.body));
+  const saved = await api("PATCH", "/srcmDetails/updateSrcmDetails", { token: member.token, body: { srcmIdNumber: "ABC1234", srcmIdFilename: proof.body.fileName } });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.ok(there("dp", key) && there("cache", `480-${key}.webp`) && there("srcm", proof.body.fileName));
+
+  // Hidden for a while: everything stays, ready for when the member comes back.
+  assert.equal((await api("POST", "/profile/hide", { token: member.token, body: { days: 7 } })).status, 200);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.ok(there("dp", key) && there("srcm", proof.body.fileName), "hiding must keep the files");
+  assert.equal((await api("POST", "/profile/unhide", { token: member.token })).status, 200);
+  assert.equal((await api("GET", `/profile/file/${member.id}/${photo.body.id}`)).status, 200);
+
+  // A file another member's record still points to is never removed.
+  const other = await makeMember();
+  await User.updateOne({ _id: other.id }, { $push: { profilePic: { s3Link: key, id: "shared-1", primary: true } } });
+
+  // Conversations of the member, kept while hidden.
+  const friend = await makeMember({}, { gender: "M" });
+  const Chat = schema("chat");
+  const Started = schema("chatInitiation");
+  await Chat.create([{ sender_id: member.id, receiver_id: friend.id, message: "hello" }, { sender_id: friend.id, receiver_id: member.id, message: "hi" }]);
+  await Started.create({ initiator_id: friend.id, receiver_id: member.id });
+  await Chat.create({ sender_id: friend.id, receiver_id: other.id, message: "not about the member" });
+
+  // Gold Badge proof and selfie, stored next to the SRCM ID proofs.
+  const badge = { docFile: `badge-doc-${member.id}.jpg`, selfieFile: `badge-selfie-${member.id}.jpg` };
+  for (const name of Object.values(badge)) fs.writeFileSync(path.join(storage, "srcm", name), image);
+  await User.updateOne({ _id: member.id }, { $set: { badgeVerification: { status: "pending", docType: "aadhaar", ...badge } } });
+
+  // Deleted for good: records go, then the files (in the background).
+  assert.equal((await api("DELETE", "/auth/deleteProfile", { token: member.token, body: { reasonForDeletion: 1 } })).status, 200);
+  assert.equal(await Chat.countDocuments({ $or: [{ sender_id: member.id }, { receiver_id: member.id }] }), 0, "their messages are removed");
+  assert.equal(await Started.countDocuments({ $or: [{ initiator_id: member.id }, { receiver_id: member.id }] }), 0, "chat starts are removed");
+  assert.equal(await Chat.countDocuments({ receiver_id: other.id }), 1, "other members' chats stay");
+  assert.ok(await gone("srcm", proof.body.fileName), "the ID proof must be removed");
+  assert.ok(await gone("srcm", badge.docFile), "the Gold Badge ID proof must be removed");
+  assert.ok(await gone("srcm", badge.selfieFile), "the Gold Badge selfie must be removed");
+  assert.ok(there("dp", key), "a photo still used by another member stays");
+  const archived = await schema("deletedUser").findById(member.id).lean();
+  assert.ok(archived, "the account is archived");
+  assert.equal(archived.profilePic?.length || 0, 0, "the archive keeps no file names of removed files");
+
+  // Once nobody uses it any more, deleting the last member removes it with its cached copies.
+  assert.equal((await api("DELETE", "/auth/deleteProfile", { token: other.token, body: { reasonForDeletion: 1 } })).status, 200);
+  assert.ok(await gone("dp", key), "the photo must be removed");
+  assert.ok(await gone("cache", `480-${key}.webp`), "its cached copies must be removed");
+});
+
+test("app version: admins set one version; older apps must update, newer and equal ones not", async () => {
+  const none = await api("GET", "/auth/appVersion");
+  assert.equal(none.status, 200, JSON.stringify(none.body));
+  assert.equal(none.body.version, "");
+  assert.equal(none.body.forceUpdate, false);
+
+  const admin = await makeMember({ role: "admin" });
+  const member = await makeMember();
+  const set = (body, token = admin.token) => api("POST", "/chAdmin/appVersion", { token, body });
+  assert.notEqual((await set({ version: "1.0.10" }, member.token)).status, 200, "members cannot set it");
+  assert.equal((await set({ version: "one" })).status, 400);
+  assert.equal((await set({ version: "1.0.10", androidUrl: "http://not-https" })).status, 400);
+  const saved = await set({ version: "1.0.10", androidUrl: "https://play.google.com/store/apps/details?id=x.y" });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+
+  const latest = (await api("GET", "/auth/appVersion")).body;
+  assert.equal(latest.version, "1.0.10");
+  assert.equal(latest.forceUpdate, true);
+  assert.equal(latest.androidUrl, "https://play.google.com/store/apps/details?id=x.y");
+  assert.equal(latest.iosUrl, "");
+  assert.equal((await set({ version: "1.0.11" })).status, 200);
+  assert.equal((await api("GET", "/auth/appVersion")).body.androidUrl, "https://play.google.com/store/apps/details?id=x.y", "a link left out is kept");
+
+  // Older apps that ask the old way get the same answer, compared part by part.
+  const check = async (v) => (await api("GET", `/auth/checkUpdate/${v}`)).body.message.forceUpgrade;
+  assert.equal(await check("1.0.9"), true);
+  assert.equal(await check("1.0.10"), true);
+  assert.equal(await check("1.0.11"), false);
+  assert.equal(await check("1.1.0"), false);
+  const settings = (await api("GET", "/chAdmin/settings", { token: admin.token })).body;
+  assert.equal(settings.appVersion, "1.0.11");
+  assert.equal(settings.appStore.androidUrl, "https://play.google.com/store/apps/details?id=x.y");
+});
+
+test("Gold Badge: a member sends an ID proof, admins approve or reject it, approved members show the badge", async () => {
+  const admin = await makeMember({ role: "admin" });
+  const man = await makeMember({}, { gender: "M" });
+  const woman = await makeMember({}, { country: "Test_Badge" });
+  const mine = async () => (await api("GET", "/verification", { token: woman.token })).body;
+  const send = async (kind, file, type = "image/jpeg") => {
+    const form = new FormData();
+    form.append("srcmPhoto", new Blob([file], { type }), "id.jpg");
+    return api("POST", `/verification/upload?kind=${kind}`, { token: woman.token, raw: form });
+  };
+  const submit = (docType) => api("POST", "/verification/submit", { token: woman.token, body: { docType } });
+  const badgeOnCard = async () => (await api("POST", "/dashboard/matches", { token: man.token, body: { page: 1, filters: { country: ["Test_Badge"] } } })).body.filteredProfiles[0].goldBadge;
+  const badgeOnProfile = async () => (await api("GET", `/dashboard/getDetailView1/${woman.id}`, { token: man.token })).body.data.miscellaneous.goldBadge;
+  const call = (method, url, body, token = admin.token) => api(method, `/chAdmin${url}`, { token, body });
+  const image = await sharp({ create: { width: 300, height: 200, channels: 3, background: "#777777" } }).jpeg().toBuffer();
+
+  assert.equal((await api("GET", "/verification")).status, 401);
+  assert.equal((await mine()).status, "none");
+  assert.ok((await mine()).docTypes.some((d) => d.value === "aadhaar"));
+  assert.equal((await submit("aadhaar")).status, 400, "no ID proof yet");
+  assert.equal((await send("passport-photo", image)).status, 400, "unknown kind");
+  assert.equal((await send("doc", Buffer.from("<html>"), "text/html")).status, 400, "only images and PDFs");
+  const doc = await send("doc", image);
+  assert.equal(doc.status, 200, JSON.stringify(doc.body));
+  assert.equal((await api("GET", doc.body.fileUrl.replace("/api", ""))).status, 200, "the member's own signed link opens");
+  assert.equal((await send("selfie", image)).status, 200);
+  assert.equal((await submit("bank-card")).status, 400, "unknown ID type");
+  const sent = await submit("aadhaar");
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  assert.equal(sent.body.status, "pending");
+  assert.equal((await submit("aadhaar")).status, 400, "already waiting");
+  assert.equal((await send("doc", image)).status, 400, "no changes while it is checked");
+  assert.equal(await badgeOnCard(), false);
+
+  assert.equal((await call("GET", "/badgeVerifications", undefined, woman.token)).status, 403, "members cannot see the list");
+  let list = (await call("GET", "/badgeVerifications?status=pending")).body;
+  assert.equal(list.counts.pending, 1);
+  const row = list.items.find((item) => String(item._id) === woman.id);
+  assert.ok(row && row.docUrl && row.selfieUrl && row.docTypeLabel === "Aadhaar card");
+  assert.equal((await api("GET", row.docUrl.replace("/api", ""))).status, 200, "admins open the ID proof");
+  assert.equal((await call("GET", "/badgeVerifications?status=everything")).status, 400);
+  assert.equal((await call("POST", `/badgeVerifications/${woman.id}/reject`, { reason: "" })).status, 400, "a reason is needed");
+  assert.equal((await call("POST", `/badgeVerifications/${woman.id}/reject`, { reason: "The photo is blurred" })).status, 200);
+  assert.deepEqual([(await mine()).status, (await mine()).reason], ["rejected", "The photo is blurred"]);
+  assert.equal((await call("POST", `/badgeVerifications/${woman.id}/approve`)).status, 400, "only waiting requests are approved");
+
+  assert.equal((await send("doc", image)).status, 200, "after a rejection the member sends again");
+  assert.equal((await submit("srcm")).status, 200);
+  assert.equal((await mine()).reason, null);
+  const approved = await call("POST", `/badgeVerifications/${woman.id}/approve`);
+  assert.equal(approved.status, 200, JSON.stringify(approved.body));
+  assert.equal((await mine()).status, "verified");
+  assert.equal(await badgeOnCard(), true);
+  assert.equal(await badgeOnProfile(), true);
+  assert.equal((await send("doc", image)).status, 400, "verified members keep their proof");
+  list = (await call("GET", "/badgeVerifications?status=verified")).body;
+  assert.ok(list.items.some((item) => String(item._id) === woman.id));
+
+  assert.equal((await call("POST", `/badgeVerifications/${woman.id}/reject`, { reason: "Proof belongs to someone else" })).status, 200, "admins can take the badge back");
+  assert.equal(await badgeOnCard(), false);
+  assert.equal((await call("POST", `/badgeVerifications/000000000000000000000000/approve`)).status, 404);
+});
+
+test("profile fields: LinkedIn, whose number, parents' names, native place, horoscope must; DOB and marital status change once", async () => {
+  const member = await makeMember({}, { gender: "M", dob: new Date(1992, 7, 18) });
+  const other = await makeMember();
+  const edit = (body, token = member.token) => api("PATCH", "/personalDetails/editProfile", { token, body });
+  const mine = async () => (await api("GET", "/personalDetails/getUserProfileData", { token: member.token })).body.data;
+
+  // LinkedIn: only a linkedin.com profile link, saved in one clean form; empty clears it.
+  assert.equal((await edit({ section: "career", linkedInUrl: "https://evil.example.com/in/x" })).status, 400);
+  assert.equal((await edit({ section: "career", linkedInUrl: "javascript:alert(1)" })).status, 400);
+  assert.equal((await edit({ section: "career", linkedInUrl: "www.LinkedIn.com/in/abhilekh-singh/" })).status, 200);
+  assert.equal((await mine()).career.linkedInUrl, "https://www.linkedin.com/in/abhilekh-singh");
+
+  // Whose number is this.
+  assert.equal((await edit({ section: "contact", numberBelongsTo: "neighbour" })).status, 400);
+  assert.equal((await edit({ section: "contact", numberBelongsTo: "parent" })).status, 200);
+  assert.equal((await mine()).contact.numberBelongsTo, "parent");
+
+  // Family: parents' names (letters only), native place.
+  assert.equal((await edit({ section: "family", fatherName: "R<script>" })).status, 400);
+  const family = await edit({ section: "family", fatherName: "  Ramesh Singh ", motherName: "Sunita Devi", familyOriginallyFrom: "Ghazipur, Uttar Pradesh" });
+  assert.equal(family.status, 200, JSON.stringify(family.body));
+  const saved = (await mine()).family;
+  assert.deepEqual([saved.fatherName, saved.motherName, saved.familyOriginallyFrom], ["Ramesh Singh", "Sunita Devi", "Ghazipur, Uttar Pradesh"]);
+
+  // Horoscope match is must.
+  assert.equal((await edit({ section: "horoscope", horoscopeMatch: "maybe" })).status, 400);
+  assert.equal((await edit({ section: "horoscope", horoscopeMatch: "must" })).status, 200);
+  assert.equal((await mine()).horoscope.horoscopeMatch, "must");
+
+  // Others see the native place and "horoscope match is must", never the parents' names; LinkedIn and
+  // whose number only with the contact details.
+  const seen = (await api("GET", `/dashboard/getDetailView1/${member.id}`, { token: other.token })).body;
+  const data = seen.data || seen;
+  assert.equal(data.family?.familyOriginallyFrom, "Ghazipur, Uttar Pradesh", JSON.stringify(seen).slice(0, 300));
+  assert.equal(data.kundali?.horoscopeMatch, "must");
+  assert.equal(data.family?.fatherName, undefined);
+  assert.equal(data.family?.motherName, undefined);
+  assert.equal(data.career?.linkedInUrl || "", "");
+
+  // Date of birth and marital status: one change each; the same value again is no change.
+  assert.deepEqual((await mine()).critical.editsLeft, { dob: 1, maritalStatus: 1 });
+  assert.equal((await edit({ section: "critical", dob: "1992-08-18" })).status, 200, "same day is no change");
+  assert.deepEqual((await mine()).critical.editsLeft, { dob: 1, maritalStatus: 1 });
+  assert.equal((await edit({ section: "critical", maritalStatus: "Separated?" })).status, 400, "unknown status");
+  assert.equal((await edit({ section: "critical", dob: "1992-08-19", maritalStatus: "div" })).status, 200);
+  assert.deepEqual((await mine()).critical.editsLeft, { dob: 0, maritalStatus: 0 });
+  const second = await edit({ section: "critical", dob: "1992-08-20" });
+  assert.equal(second.status, 400);
+  assert.equal(second.body.locked, true);
+  assert.match(second.body.err, /only once/);
+  assert.equal((await edit({ section: "critical", maritalStatus: "nvm" })).status, 400);
+  assert.equal((await api("PATCH", "/personalDetails", { token: member.token, body: { maritalStatus: "wid" } })).status, 400, "not around the rule either");
+  let personal = await Personal.findOne({ clientID: member.id }).lean();
+  assert.deepEqual([personal.dob.toISOString().slice(0, 10), personal.maritalStatus], ["1992-08-19", "div"]);
+
+  // Admins may still change them, and that does not use up anything.
+  const admin = await makeMember({ role: "admin" });
+  assert.notEqual((await api("POST", `/chAdmin/members/${member.id}/critical`, { token: member.token, body: { maritalStatus: "nvm" } })).status, 200);
+  const byAdmin = await api("POST", `/chAdmin/members/${member.id}/critical`, { token: admin.token, body: { dob: "1992-08-18", maritalStatus: "nvm" } });
+  assert.equal(byAdmin.status, 200, JSON.stringify(byAdmin.body));
+  personal = await Personal.findOne({ clientID: member.id }).lean();
+  assert.deepEqual([personal.dob.toISOString().slice(0, 10), personal.maritalStatus, personal.criticalEdits.dob], ["1992-08-18", "nvm", 1]);
 });

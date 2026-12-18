@@ -59,4 +59,11 @@ async function getPhoto(fileName, bucket, width) {
   return working.get(target);
 }
 
-module.exports = { preparePhoto, getPhoto };
+/** Removes the resized copies of a photo from the cache (after the photo itself is deleted). */
+async function forgetPhoto(fileName) {
+  await Promise.all(
+    WIDTHS.map((size) => fs.promises.rm(path.join(CACHE_DIR, `${size}-${path.basename(fileName)}.webp`), { force: true }))
+  );
+}
+
+module.exports = { preparePhoto, getPhoto, forgetPhoto };

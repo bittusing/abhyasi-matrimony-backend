@@ -15,6 +15,9 @@ const familySchema = new mongoose.Schema({
   livingWithParents:{type:String},
   familyBasedOutOf:{type:String},
   aboutMyFamily:{type:String},
+  fatherName:{type:String},
+  motherName:{type:String},
+  familyOriginallyFrom:{type:String}, // native place, free text such as "Ghazipur, Uttar Pradesh"
   favMusic:{type:String},
   clientID: {
     type: mongoose.Schema.ObjectId,

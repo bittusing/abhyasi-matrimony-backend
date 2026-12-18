@@ -108,6 +108,13 @@ const userSchema = new mongoose.Schema({
     type: String,
   },
   haveChildren: { type: String },
+  linkedInUrl: { type: String }, // https://www.linkedin.com/in/...
+  horoscopeMatch: { type: String, enum: ["must", "not_necessary", null] }, // "Horoscope match is must"
+  // How often the member changed these after registration: each may be changed once (admins are not limited).
+  criticalEdits: {
+    dob: { type: Number, default: 0 },
+    maritalStatus: { type: Number, default: 0 },
+  },
   clientID: {
     type: mongoose.Schema.ObjectId,
     required: true,

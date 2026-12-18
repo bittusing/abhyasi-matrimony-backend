@@ -138,7 +138,8 @@ async function getProfileDetail(viewerId, targetId) {
       isSpotlight: new Date(target.spotlightUntil || 0) > new Date(),
       isMembershipActive: membershipService.isActive(viewer),
       isVerified: target.kycStatus === "verified",
-      goldBadge: membershipService.hasBenefit(target, "goldBadge"),
+      goldBadge: membershipService.hasBenefit(target, "goldBadge") || target.badgeVerification?.status === "verified",
+      idVerified: target.badgeVerification?.status === "verified",
       isPaid: membershipService.isActive(target),
       planName: membershipService.isActive(target) ? target.planName || null : null,
       isShortlisted: includes(viewer?.shortlistedProfiles, targetId),
@@ -164,6 +165,7 @@ async function getProfileDetail(viewerId, targetId) {
       employed_in: show("employed_in", place.employed_in),
       occupation: show("occupation", place.occupation),
       organisationName: place.organisationName,
+      linkedInUrl: own ? place.linkedInUrl : contact(place.linkedInUrl || ""), // like contact details: once unlocked
       interestedInSettlingAbroad: YES_NO[place.interestedInSettlingAbroad] || place.interestedInSettlingAbroad,
       income: income(place.income, inUsdList),
     },
@@ -182,11 +184,15 @@ async function getProfileDetail(viewerId, targetId) {
       livingWithParents: show("livingWithParents", family?.livingWithParents),
       familyBasedOutOf: familyPlace.country,
       aboutMyFamily: family?.aboutMyFamily,
+      familyOriginallyFrom: family?.familyOriginallyFrom,
+      // Parents' names are private (the reference app shows only their occupations); the member sees their own.
+      ...(own ? { fatherName: family?.fatherName, motherName: family?.motherName } : {}),
     },
     contact: {
       alternateEmail: contact(target.alternateEmail),
       altMobileNumber: phone(target.altMobileNumber),
       landline: phone(target.landline),
+      numberBelongsTo: phone(target.numberBelongsTo || ""),
       phoneNumber: phone(`${target.countryCode || ""}${target.phoneNumber || ""}`),
       email: contact(target.email),
       name: contact(target.name),
@@ -200,6 +206,7 @@ async function getProfileDetail(viewerId, targetId) {
       horoscope: show("horoscopes", place.horoscope),
       rashi: show("rashi", place.rashi),
       nakshatra: show("nakshatra", place.nakshatra),
+      horoscopeMatch: place.horoscopeMatch,
     },
     lifeStyleData: {
       habits: show("habits", lifestyle?.habits),

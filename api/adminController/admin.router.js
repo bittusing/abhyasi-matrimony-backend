@@ -15,6 +15,7 @@ router.delete("/members/:id", admin.deleteMember);
 router.post("/members/:id/verify", admin.verifyUser);
 router.post("/members/:id/unverify", admin.unverifyMember);
 router.post("/members/:id/password", admin.setMemberPassword);
+router.post("/members/:id/critical", admin.updateMemberCritical);
 router.post("/members/:id/endMembership", admin.endMembership);
 router.delete("/members/:id/photos/:photoId", admin.deleteMemberPhoto);
 router.get("/deletedMembers", admin.getDeletedMembers);
@@ -74,5 +75,24 @@ router.put("/emailTemplates/:key", adminRoute(async (req) => ({ message: "Templa
 router.delete("/emailTemplates/:key", adminRoute(async (req) => ({ message: "Template reset to default", template: await emailTemplates.adminReset(req.params.key) })));
 router.post("/emailTemplates/:key/preview", adminRoute(async (req) => emailTemplates.adminPreview(req.params.key, req.body)));
 router.post("/emailTemplates/:key/test", adminRoute(async (req) => emailTemplates.adminTest(req.params.key, req.body, req.userId)));
+
+// Verified Gold Badge requests: ID proofs sent by members (services/members/badgeVerification.js)
+const badgeVerification = require("../../services/members/badgeVerification");
+router.get("/badgeVerifications", adminRoute(async (req) => badgeVerification.adminList(req.query)));
+router.post("/badgeVerifications/:id/approve", adminRoute(async (req) => ({ message: "Gold Badge given", verification: await badgeVerification.approve(req.params.id) })));
+router.post("/badgeVerifications/:id/reject", adminRoute(async (req) => ({ message: "Request rejected", verification: await badgeVerification.reject(req.params.id, req.body?.reason) })));
+
+// Every part of a member's profile, edited by an admin (services/admin/memberEdit.js)
+const memberEdit = require("../../services/admin/memberEdit");
+router.get("/places", adminRoute(async (req) => memberEdit.places(req.query)));
+router.get("/members/:id/edit", adminRoute(async (req) => memberEdit.load(req.params.id)));
+router.patch("/members/:id/edit/:section", adminRoute(async (req) => memberEdit.save(req.params.id, req.params.section, req.body)));
+
+// Privacy Policy and Terms & Conditions (services/legalPages.js)
+const legalPages = require("../../services/legalPages");
+router.get("/legal", adminRoute(async () => legalPages.adminList()));
+router.put("/legal/:key", adminRoute(async (req) => ({ message: "Page saved. The website and the app show it at once.", page: await legalPages.adminSave(req.params.key, req.body, req.userId) })));
+router.delete("/legal/:key", adminRoute(async (req) => ({ message: "Page reset to the default text.", page: await legalPages.adminReset(req.params.key) })));
+router.post("/legal/preview", adminRoute(async (req) => legalPages.adminPreview(req.body)));
 
 module.exports = router;

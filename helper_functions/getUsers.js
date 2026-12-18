@@ -10,7 +10,7 @@ const { livesAbroad } = require("./money");
 const _ = require("lodash");
 
 const CARD_DETAILS = "-_id clientID dob cast height city state country income gender occupation education.qualification maritalStatus managedBy";
-const CARD_ACCOUNT = "name heartsId planName profilePic.id profilePic.s3Link profilePic.primary isVerified kycStatus memberShipExpiryDate planBenefits.flags.goldBadge planBenefits.flags.privacyFilters lastActiveAt createdAt photoPrivacy spotlightUntil albumPrivacy lastSeenPrivacy";
+const CARD_ACCOUNT = "name heartsId planName profilePic.id profilePic.s3Link profilePic.primary isVerified kycStatus memberShipExpiryDate planBenefits.flags.goldBadge planBenefits.flags.privacyFilters badgeVerification.status lastActiveAt createdAt photoPrivacy spotlightUntil albumPrivacy lastSeenPrivacy";
 
 const setOf = (ids) => new Set((ids || []).map(String));
 
@@ -72,7 +72,8 @@ async function getCards(ids, viewer) {
       isPaid: membershipService.isActive(account),
       planName: membershipService.isActive(account) ? account.planName || null : null,
       isVerified: account.kycStatus === "verified",
-      goldBadge: membershipService.hasBenefit(account, "goldBadge"),
+      goldBadge: membershipService.hasBenefit(account, "goldBadge") || account.badgeVerification?.status === "verified",
+      idVerified: account.badgeVerification?.status === "verified",
       photoRequested: viewer.photoAsked.has(id),
       isSpotlight: new Date(account.spotlightUntil || 0) > new Date(),
       sentInterest: viewer.sentInterests.get(id) || null,

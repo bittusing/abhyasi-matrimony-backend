@@ -1,7 +1,7 @@
 const mongoose = require("mongoose");
 const userSchema = require("../../schemas/user.schema");
 const { s3Upload, s3Delete } = require("../../helper_functions/s3Helper");
-const { preparePhoto, getPhoto } = require("../../helper_functions/photos");
+const { preparePhoto, getPhoto, forgetPhoto } = require("../../helper_functions/photos");
 
 const { PRIVACY, isPrivate, plainId, openPhotos, isOpenLink } = require("../../helper_functions/photoAccess");
 const { clearFacts } = require("../../services/members/memberFacts");
@@ -104,7 +104,9 @@ module.exports = {
       if (!removed) throw new Error("This photo was already deleted.");
       // Another photo takes over when the main one is deleted.
       if (removed.primary) await userSchema.updateOne({ _id: req.userId, "profilePic.0": { $exists: true } }, { $set: { "profilePic.0.primary": true } });
-      s3Delete(removed.s3Link, process.env.DP_BUCKET_NAME).catch((error) => console.error("Could not delete the photo file:", error.message));
+      s3Delete(removed.s3Link, process.env.DP_BUCKET_NAME)
+        .then(() => forgetPhoto(removed.s3Link))
+        .catch((error) => console.error("Could not delete the photo file:", error.message));
       return res.send({ code: "CH200", status: "success", message: "Profile pictures updated successfully!" });
     } catch (error) {
       return fail(res, error);

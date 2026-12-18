@@ -41,6 +41,7 @@ const userSchema = new mongoose.Schema({
     type: String,
     required: true
   },
+  numberBelongsTo: { type: String, enum: ["self", "parent", "sibling", "relative", "other", null] }, // "Whose number is this"
   role: {
     type: String,
     default: 'client'
@@ -108,6 +109,16 @@ const userSchema = new mongoose.Schema({
   lastSeenPrivacy: { type: String, enum: ["all", "accepted", "none"], default: "all" },
   // "Hide My Profile" for 7, 15 or 30 days: not shown to others, and cannot send interests or messages
   hiddenUntil: { type: Date, default: null },
+  // Verified Gold Badge: an ID proof an admin checked (services/members/badgeVerification.js)
+  badgeVerification: {
+    status: { type: String, enum: ["pending", "verified", "rejected"] },
+    docType: String,
+    docFile: String,
+    selfieFile: String,
+    submittedAt: Date,
+    reviewedAt: Date,
+    reason: String,
+  },
   // Members who asked to see a photo, until one is added or opened
   photoRequests: {
     type: [String],
