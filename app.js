@@ -57,6 +57,8 @@ app.get("/", (req, res) => res.send("Abhyasi Matrimony API"));
 
 app.use("/api", limits.everything);
 app.use(require("./router"));
+// Pictures used in emails (logo, silhouettes, store badge): public, cached for a week.
+app.use("/static", express.static(require("path").join(__dirname, "public"), { maxAge: "7d", index: false }));
 app.use((req, res) => res.status(404).send({ code: "CH404", status: "failed", err: "Not found.", message: "Not found." }));
 app.use((error, req, res, next) => {
   const status = error.status >= 400 && error.status < 500 ? error.status : 500;

@@ -29,6 +29,8 @@ const lifestyleSchema = new mongoose.Schema({
   foodICook:String,
   // up to 5 picks from the app's "Add interests" list, e.g. ["gym", "meditation"]
   vibes: [String],
+  // up to 3 answered prompts, e.g. [{ q: "perfect_weekend", a: "Long walks and a satsang" }]
+  prompts: [{ _id: false, q: String, a: String }],
 });
 
 // Fields that queries search by

@@ -79,6 +79,23 @@ module.exports = {
     }
   },
 
+  /** Makes one of the member's photos the profile photo. */
+  setProfilePic: async (req, res) => {
+    try {
+      const photoId = plainId(req.params.id);
+      const { matchedCount } = await userSchema.updateOne(
+        { _id: req.userId, "profilePic.id": photoId },
+        { $set: { "profilePic.$[other].primary": false, "profilePic.$[chosen].primary": true } },
+        { arrayFilters: [{ "other.id": { $ne: photoId } }, { "chosen.id": photoId }] }
+      );
+      if (!matchedCount) throw new Error("This photo was not found. Please refresh and try again.");
+      clearFacts();
+      return res.send({ code: "CH200", status: "success", message: "Profile photo changed.", id: photoId });
+    } catch (error) {
+      return fail(res, error);
+    }
+  },
+
   deleteProfilePic: async (req, res) => {
     try {
       const photoId = plainId(req.params.id);

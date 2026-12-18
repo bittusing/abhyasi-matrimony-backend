@@ -14,7 +14,8 @@ const tooMany = "Too many attempts. Please try again after a few minutes.";
 
 module.exports = {
   // Members behind one office or mobile network share an address, so these are generous.
-  everything: limiter(1, 600, "Too many requests. Please slow down."),
+  // (API_REQUESTS_PER_MINUTE only raises it for the test suite, which sends everything from one address.)
+  everything: limiter(1, Number(process.env.API_REQUESTS_PER_MINUTE) || 600, "Too many requests. Please slow down."),
   otpSend: limiter(60, 30, tooMany),
   otpCheck: limiter(15, 40, tooMany),
   loginByAddress: limiter(15, 100, tooMany, { skipSuccessfulRequests: true }),

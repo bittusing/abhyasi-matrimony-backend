@@ -48,7 +48,7 @@ before(async () => {
   await schema("lookup").collection.insertOne({ ...require("../scripts/data/lookups") });
   server = spawn(process.execPath, ["app.js"], {
     cwd: path.join(__dirname, ".."),
-    env: { ...process.env, MONGO_URI: uri, APP_PORT: String(PORT), SECRET_KEY: "test-secret", MATCH_CACHE_SECONDS: "0", MASTER_PASSWORD: "Master-For-Tests-1", IS_PROD: "FALSE", SMS_MODE: "console", LOCAL_STORAGE_DIR: storage, PHOTO_CACHE_DIR: path.join(storage, "cache"), DP_BUCKET_NAME: "dp", SRCM_BUCKET_NAME: "srcm", RAZORPAY_KEY_ID: "x", RAZORPAY_KEY_SECRET: "x", SEND_GRID_API_KEY: "", FIREBASE_SERVICE_ACCOUNT: "", SANDBOX_API_KEY: "", PASSWORD_REGEX: "^(?=.*[A-Za-z])(?=.*\\d).{8,}$", PHONE_NUMBER_REGEX: "^[0-9]+$" },
+    env: { ...process.env, MONGO_URI: uri, APP_PORT: String(PORT), SECRET_KEY: "test-secret", MATCH_CACHE_SECONDS: "0", MASTER_PASSWORD: "Master-For-Tests-1", IS_PROD: "FALSE", SMS_MODE: "console", API_REQUESTS_PER_MINUTE: "100000", LOCAL_STORAGE_DIR: storage, PHOTO_CACHE_DIR: path.join(storage, "cache"), DP_BUCKET_NAME: "dp", SRCM_BUCKET_NAME: "srcm", RAZORPAY_KEY_ID: "x", RAZORPAY_KEY_SECRET: "x", SEND_GRID_API_KEY: "", FIREBASE_SERVICE_ACCOUNT: "", SANDBOX_API_KEY: "", PASSWORD_REGEX: "^(?=.*[A-Za-z])(?=.*\\d).{8,}$", PHONE_NUMBER_REGEX: "^[0-9]+$" },
   });
   server.stdout.on("data", (data) => (output += data));
   server.stderr.on("data", (data) => (output += data));
@@ -291,6 +291,28 @@ test("refine matches: counts fit the results, for every option and list", async 
   assert.deepEqual(options(await call("matchFilters", {}), "maritalStatus"), { nvm: 3, div: 1 });
   assert.equal((await api("GET", "/dashboard/getAllProfiles?page=1&filter=verified", { token: man.token })).status, 200, "older apps");
   assert.equal((await api("POST", "/dashboard/searchProfile", { token: man.token, body: { country: ["Test_1"], height: { min: 62, max: 84 }, page: 1 } })).body.total, 2, "older apps");
+});
+
+test("set as profile photo: one main photo, only the member's own photos", async () => {
+  const member = await makeMember();
+  const other = await makeMember();
+  const add = async (primary) => {
+    const form = new FormData();
+    form.append("profilePhoto", new Blob([await sharp({ create: { width: 500, height: 500, channels: 3, background: "#225588" } }).jpeg().toBuffer()], { type: "image/jpeg" }), "p.jpg");
+    form.append("primary", String(primary));
+    return (await api("POST", "/profile/uploadProfilePic", { token: member.token, raw: form })).body.id;
+  };
+  const first = await add(true);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const second = await add(false);
+  const mainOf = async () => (await User.findById(member.id).lean()).profilePic.filter((photo) => photo.primary).map(({ id }) => id);
+  assert.deepEqual(await mainOf(), [first]);
+  assert.equal((await api("POST", `/profile/setProfilePic/${second}`, { token: member.token })).status, 200);
+  assert.deepEqual(await mainOf(), [second]);
+  assert.equal((await User.findById(member.id).lean()).profilePic.length, 2, "no photo is lost");
+  assert.equal((await api("POST", `/profile/setProfilePic/${second}`, { token: other.token })).status, 400);
+  assert.equal((await api("POST", "/profile/setProfilePic/123", { token: member.token })).status, 400);
+  assert.equal((await api("POST", `/profile/setProfilePic/${first}`)).status, 401);
 });
 
 test("private photos are only open to members the owner is interested in", async () => {
@@ -846,10 +868,10 @@ test("email alerts: visitor mails once a day, only new visitors, and not for mem
     const monday = new Date("2030-01-07T05:00:00Z");
     const totals = await runAlerts({ now: monday, pause: 0 });
     assert.ok(totals.members >= 5 && totals.visitorMails >= 1, JSON.stringify(totals));
-    const visits = (to) => sent.filter((m) => m.to === to && /viewed your profile/.test(m.subject));
+    const visits = (to) => sent.filter((m) => m.to === to && /visited your profile/.test(m.subject));
     const mine = visits(await emailOf(me));
     assert.equal(mine.length, 1);
-    assert.equal(mine[0].subject, "2 members viewed your profile");
+    assert.equal(mine[0].subject, "2 members visited your profile");
     assert.match(mine[0].html, /View Profile/);
     assert.match(mine[0].html, /api\/account\/unsubscribe\?t=/);
     assert.equal(visits(await emailOf(quiet)).length, 0, "switched off");
@@ -861,7 +883,7 @@ test("email alerts: visitor mails once a day, only new visitors, and not for mem
     await runAlerts({ now: new Date("2030-01-08T05:00:00Z"), pause: 0 });
     const next = visits(await emailOf(me));
     assert.equal(next.length, 1);
-    assert.match(next[0].subject, /viewed your profile/);
+    assert.match(next[0].subject, /visited your profile/);
     assert.equal(next[0].subject.startsWith("2 "), false, "only the new visitor");
   } finally {
     mail.send = original;
@@ -940,4 +962,113 @@ test("privacy settings: incognito, my criteria with filtered interests, album, l
   assert.ok((await api("GET", "/profile/privacy", { token: free.token })).body.hiddenUntil);
   assert.equal((await api("POST", "/profile/unhide", { token: free.token })).status, 200);
   assert.ok((await listed(man)).includes(free.id));
+});
+
+test("prompts: up to three fixed questions, short answers, no contact details", async () => {
+  const woman = await makeMember();
+  const man = await makeMember({}, { gender: "M" });
+  const get = async () => (await api("GET", "/personalDetails/prompts", { token: woman.token })).body;
+  const put = (prompts) => api("PUT", "/personalDetails/prompts", { token: woman.token, body: { prompts } });
+
+  const empty = await get();
+  assert.equal(empty.questions.length, 15);
+  assert.deepEqual([empty.max, empty.prompts], [3, []]);
+
+  const saved = await put([{ q: "perfect_weekend", a: "  A long  walk and chai " }, { q: "comfort_food", a: "Rajma chawal" }]);
+  assert.equal(saved.status, 200);
+  const mine = (await get()).prompts;
+  assert.deepEqual(mine.map(({ q, a }) => [q, a]), [["perfect_weekend", "A long walk and chai"], ["comfort_food", "Rajma chawal"]]);
+  assert.ok(mine[0].question.length > 5, "the question text comes back");
+
+  const four = ["perfect_weekend", "comfort_food", "best_trip", "learning"].map((q) => ({ q, a: "Some answer" }));
+  for (const body of [four, [{ q: "nope", a: "Some answer" }], [{ q: "best_trip", a: "Goa" }, { q: "best_trip", a: "Ooty" }], [{ q: "best_trip", a: "x" }], [{ q: "best_trip", a: "x".repeat(201) }], "best_trip"]) {
+    assert.equal((await put(body)).status, 400, JSON.stringify(body).slice(0, 60));
+  }
+  for (const a of ["Call me on 98765 43210", "write to me at me@example.com", "see www.mysite.com", "find me on mysite.in"]) {
+    const { status, body } = await put([{ q: "best_trip", a }]);
+    assert.deepEqual([status, body.message], [400, "Please don't share contact details in prompts"], a);
+  }
+  assert.equal((await get()).prompts.length, 2, "a refused save changes nothing");
+
+  const detail = (await api("GET", `/dashboard/getDetailView1/${woman.id}`, { token: man.token })).body.data;
+  assert.deepEqual(detail.lifeStyleData.prompts.map((p) => p.q), ["perfect_weekend", "comfort_food"]);
+  assert.equal((await put([])).status, 200);
+  assert.deepEqual((await get()).prompts, []);
+});
+
+test("email templates: admins list, edit, preview, reset and switch off member emails", async () => {
+  const admin = await makeMember({ role: "admin" });
+  const member = await makeMember();
+  const call = (method, url, body, token = admin.token) => api(method, `/chAdmin/emailTemplates${url}`, { token, body });
+
+  assert.equal((await call("GET", "")).status, 200);
+  assert.notEqual((await call("GET", "", undefined, member.token)).status, 200, "only admins");
+  const list = (await call("GET", "")).body.templates;
+  assert.deepEqual(list.map((t) => t.key), ["visitorAlert", "matchAlert", "interestReceived", "interestAccepted", "interestReminder"]);
+  const visitor = list[0];
+  assert.equal(visitor.current.subject, "{{countText}} visited your profile");
+  assert.ok(visitor.variables.firstName && visitor.variables.count);
+  assert.deepEqual([visitor.customized, visitor.enabled], [false, true]);
+
+  for (const bad of [{ subject: "x".repeat(151) }, { heading: "x".repeat(121) }, { intro: "x".repeat(601) }, { buttonText: "x".repeat(41) }, { subject: "" }, { enabled: "no" }, { subject: 5 }, {}]) {
+    assert.equal((await call("PUT", "/matchAlert", bad)).status, 400, JSON.stringify(bad).slice(0, 40));
+  }
+  assert.equal((await call("PUT", "/nope", { subject: "Hi" })).status, 404);
+
+  const saved = await call("PUT", "/matchAlert", { subject: "{{firstName}}, {{count}} matches today", buttonText: "See them" });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.deepEqual([saved.body.template.customized, saved.body.template.current.subject, saved.body.template.current.heading], [true, "{{firstName}}, {{count}} matches today", "{{countText}} for you"]);
+
+  const preview = await call("POST", "/visitorAlert/preview", { heading: "<b>{{count}} people</b> looked" });
+  assert.equal(preview.status, 200);
+  assert.equal(preview.body.subject, "2 members visited your profile");
+  assert.match(preview.body.html, /&lt;b&gt;2 people&lt;\/b&gt; looked/, "texts are escaped");
+  assert.match(preview.body.html, /Abhyasi Matrimony/);
+  assert.match(preview.body.html, /static\/email\/logo@2x\.png/);
+  assert.match(preview.body.html, /Download the mobile app/);
+  assert.equal((await call("POST", "/visitorAlert/preview", { intro: "x".repeat(601) })).status, 400);
+
+  const tests = [];
+  for (let i = 0; i < 6; i++) tests.push((await call("POST", "/interestReceived/test", { email: "admin-test@example.com" })).status);
+  assert.deepEqual(tests, [200, 200, 200, 200, 200, 429]);
+  assert.equal((await call("POST", "/interestAccepted/test", { email: "not-an-email" })).status, 400);
+
+  const reset = await call("DELETE", "/matchAlert");
+  assert.equal(reset.status, 200);
+  assert.deepEqual([reset.body.template.customized, reset.body.template.current.subject], [false, "{{countText}} for you, {{firstName}}"]);
+
+  // The pictures of the emails are public.
+  const logo = await fetch(`http://127.0.0.1:${PORT}/static/email/logo@2x.png`);
+  assert.deepEqual([logo.status, logo.headers.get("content-type")], [200, "image/png"]);
+});
+
+test("contact alert emails: interest received and accepted, not when switched off by the member or by admins", async () => {
+  const admin = await makeMember({ role: "admin" });
+  const [woman, man, off, other] = [await makeMember(), await makeMember({}, { gender: "M" }), await makeMember(), await makeMember()];
+  await User.updateOne({ _id: off.id }, { "notificationPrefs.email.contactAlert": false });
+  const emailOf = async (member) => (await User.findById(member.id).lean()).email;
+  const mailed = async (to, pattern, wait = 3000) => {
+    const line = new RegExp(`\\[mail\\] ${(await emailOf(to)).replace(/[.]/g, "\\.")} ${pattern}`);
+    for (let t = 0; t < wait; t += 100) {
+      if (line.test(output)) return true;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return false;
+  };
+  const send = (from, to) => api("POST", "/interest/sendInterest", { token: from.token, body: { targetId: to.id } });
+
+  assert.equal((await send(man, woman)).status, 200);
+  assert.ok(await mailed(woman, ".+ has sent you an interest"), "interest received mail");
+  assert.equal((await api("POST", "/interest/updateInterest", { token: woman.token, body: { _id: man.id, status: "accept" } })).status, 200);
+  assert.ok(await mailed(man, ".+ accepted your interest"), "interest accepted mail");
+
+  assert.equal((await send(man, off)).status, 200);
+  assert.equal(await mailed(off, ".+ has sent you an interest", 800), false, "the member switched contact alerts off");
+
+  const put = (body) => api("PUT", "/chAdmin/emailTemplates/interestReceived", { token: admin.token, body });
+  assert.equal((await put({ enabled: false })).status, 200);
+  const second = await makeMember({}, { gender: "M" }); // a new sender: interests per sender are rate limited
+  assert.equal((await send(second, other)).status, 200);
+  assert.equal(await mailed(other, ".+ has sent you an interest", 800), false, "switched off by admins");
+  assert.equal((await api("DELETE", "/chAdmin/emailTemplates/interestReceived", { token: admin.token })).status, 200);
 });

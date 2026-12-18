@@ -8,6 +8,7 @@ const { getActivityList } = require("../../services/members/activityService");
 const { checkInterest } = require("../../services/members/privacy");
 const { remind } = require("../../services/members/reminderService");
 const { sendOpening } = require("../../services/members/openingMessages");
+const { sendContactAlert } = require("../../services/members/contactAlerts");
 
 const ok = (res, message, data) => res.send({ code: "CH200", status: "success", message, ...data });
 /** Runs a handler and answers with the error's message when it throws. */
@@ -41,10 +42,12 @@ module.exports = {
     const { filtered } = await checkInterest(own, targetId);
 
     if (req.body.super === true) {
+      const hadInterest = await interestSchema.exists({ requester_id: own, receiver_id: targetId });
       const { superInterestsLeft, already } = await makeSuper(own, targetId);
       if (already) return ok(res, "Super Interest already sent.", { isSuper: true });
       if (filtered) await interestSchema.updateOne({ requester_id: own, receiver_id: targetId, status: "new" }, { isFiltered: true });
       else void sendNotificationToUser(targetId, "You got a Super Interest!", "Someone likes your profile a lot. See who it is!");
+      if (!filtered && !hadInterest) void sendContactAlert("interestReceived", targetId, own);
       void sendOpening(own, targetId, "interest");
       return ok(res, "Super Interest sent.", { isSuper: true, superInterestsLeft });
     }
@@ -58,6 +61,7 @@ module.exports = {
     if (!upsertedCount) return ok(res, "Interest already sent.");
     // A filtered interest waits quietly under "Filtered interests".
     if (!filtered) void sendNotificationToUser(targetId, "Interest received!", "You've received a new interest on your profile. Check it out now!");
+    if (!filtered) void sendContactAlert("interestReceived", targetId, own);
     void sendOpening(own, targetId, "interest");
     return ok(res, received ? "Interest sent. They are interested in you too: accept their interest to connect." : "Interest sent successfully.");
   }),
@@ -92,6 +96,7 @@ module.exports = {
     if (!matchedCount) throw new Error("This interest was cancelled by the member.");
     const accepted = status === "accept";
     if (accepted) void sendOpening(req.userId, requesterId, "acceptance");
+    if (accepted) void sendContactAlert("interestAccepted", requesterId, req.userId);
     void sendNotificationToUser(
       requesterId,
       accepted ? "Interest accepted!" : "Interest declined!",

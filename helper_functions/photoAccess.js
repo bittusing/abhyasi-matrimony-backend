@@ -50,4 +50,15 @@ function isOpenLink(owner, requestedId) {
   return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
 }
 
-module.exports = { PRIVACY, isPrivate, plainId, openPhotos, canSeePhotos, photosFor, primaryPhotoId, isOpenLink };
+/**
+ * A photo address for an email: mail is read days later, so a private photo's key lasts 30 days.
+ * Only call it with a photo the receiver may see (a card already filtered by photosFor).
+ */
+function emailPhotoId(ownerId, photoId) {
+  const id = plainId(photoId);
+  if (!String(photoId).includes("~")) return id;
+  const day = Math.floor(Date.now() / DAY) + 30;
+  return `${id}~${day}~${signature(ownerId, id, day)}`;
+}
+
+module.exports = { PRIVACY, isPrivate, plainId, openPhotos, canSeePhotos, photosFor, primaryPhotoId, isOpenLink, emailPhotoId };

@@ -67,4 +67,12 @@ router.patch("/addonPacks/:id", adminRoute(async (req) => ({ message: "Pack upda
 router.delete("/addonPacks/:id", adminRoute(async (req) => ({ message: "Pack switched off", pack: await addonPacks.adminDeactivate(req.params.id) })));
 router.get("/addonPurchases", adminRoute(async (req) => addonPacks.adminPurchases(req.query)));
 
+// Email templates: texts of the member emails (layout stays in code); reset = back to the default
+const emailTemplates = require("../../services/mail/emailTemplates");
+router.get("/emailTemplates", adminRoute(async () => emailTemplates.adminList()));
+router.put("/emailTemplates/:key", adminRoute(async (req) => ({ message: "Template saved", template: await emailTemplates.adminUpdate(req.params.key, req.body, req.userId) })));
+router.delete("/emailTemplates/:key", adminRoute(async (req) => ({ message: "Template reset to default", template: await emailTemplates.adminReset(req.params.key) })));
+router.post("/emailTemplates/:key/preview", adminRoute(async (req) => emailTemplates.adminPreview(req.params.key, req.body)));
+router.post("/emailTemplates/:key/test", adminRoute(async (req) => emailTemplates.adminTest(req.params.key, req.body, req.userId)));
+
 module.exports = router;

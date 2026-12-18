@@ -1,6 +1,6 @@
 /**
  * Email through Amazon SES (v2). The server's IAM role gives the credentials; no keys in .env.
- *   MAIL_FROM      sender, default "Abhyasi Matrimony <info@abhyasimatrimony.com>" (the domain must be verified in SES)
+ *   MAIL_FROM      sender, default "Abhyasi Matrimony Info <info@abhyasimatrimony.com>" (the domain must be verified in SES)
  *   MAIL_REPLY_TO  where replies go, default support@abhyasimatrimony.com
  *   AWS_REGION     SES region, default ap-south-1
  *   MAIL_MODE      "console" only logs the mail (also when IS_PROD is not TRUE, and in tests)
@@ -8,7 +8,7 @@
  */
 const { SESv2Client, SendEmailCommand } = require("@aws-sdk/client-sesv2");
 
-const DEFAULT_FROM = "Abhyasi Matrimony <info@abhyasimatrimony.com>";
+const DEFAULT_FROM = "Abhyasi Matrimony Info <info@abhyasimatrimony.com>";
 const DEFAULT_REPLY_TO = "support@abhyasimatrimony.com";
 let client;
 
@@ -42,31 +42,77 @@ async function send({ to, subject, html, text }) {
   }
 }
 
-const BRAND = { red: "#C4223C", cream: "#FFF7E0", ink: "#1E2533", muted: "#6B7280", text: "#344054", line: "#E6E8EC" };
+/** Colours of the emails, taken from the AM app icon (crimson to pink) and the reference mails. */
+const BRAND = {
+  red: "#A3124A", // buttons, links, the wordmark (app primary)
+  deep: "#5C0112", // dark crimson of the icon
+  panel: "#FBE7F0", // light pink panel behind the heading and the cards
+  footer: "#F6F7FB",
+  ink: "#1A1D2C",
+  text: "#3B4252",
+  muted: "#6B7280",
+  line: "#ECEEF2",
+  photoBg: "#909090",
+};
+const FONT = "Roboto,'Helvetica Neue',Arial,sans-serif";
 const esc = (value) =>
   String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const site = () => (process.env.WEBSITE_URL || "https://abhyasimatrimony.com").replace(/\/$/, "");
+const api = () => (process.env.PUBLIC_API_URL || "https://api.abhyasimatrimony.com").replace(/\/$/, "");
+const asset = (name) => `${api()}/static/email/${name}`;
+const PLAY_STORE = "https://play.google.com/store/apps/details?id=digi.coder.connectingheart";
+
+/** The big pill button under the cards. */
+const buttonHtml = (href, label) =>
+  `<table role="presentation" cellpadding="0" cellspacing="0" align="center"><tr><td align="center" bgcolor="${BRAND.red}" style="border-radius:28px;">
+    <a href="${esc(href)}" style="display:inline-block;padding:15px 38px;border-radius:28px;background:${BRAND.red};color:#ffffff;font:700 17px ${FONT};text-decoration:none;">${esc(label)}</a>
+  </td></tr></table>`;
 
 /**
- * The shared frame of every email: red "Abhyasi Matrimony" header, the body, and a footer with the unsubscribe link.
- * Table layout and inline styles, 600px wide, so it looks the same in Gmail, Outlook and phone mail apps.
- * `bodyHtml` is placed as it is (escape member data with esc()); `title` is escaped.
+ * The frame of every email, laid out like the reference app's mails:
+ *   white header: the AM logo and "Abhyasi Matrimony", centred (no name or picture of the receiver);
+ *   light pink panel: bold heading, an optional line of text, the profile cards, a big button;
+ *   grey footer: app download badge, why this mail came, and the unsubscribe link.
+ * Tables and inline styles, 600px, so it looks the same in Gmail, Outlook and phone mail apps.
+ * Texts are escaped here; `contentHtml` (the cards) is placed as it is.
  */
-function layout({ title, bodyHtml, unsubscribeUrl, reason }) {
-  const site = (process.env.WEBSITE_URL || "https://abhyasimatrimony.com").replace(/\/$/, "");
-  const settings = unsubscribeUrl || `${site}/settings`;
+function layout({ title, preheader, recipient = {}, heading, intro, contentHtml, bodyHtml, button, footerNote, unsubscribeUrl }) {
+  const settings = unsubscribeUrl || `${site()}/settings`;
   return `<!DOCTYPE html>
-<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title></head>
-<body style="margin:0;padding:0;background:#F4F5F7;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F4F5F7;"><tr><td align="center" style="padding:24px 12px;">
-  <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;background:#ffffff;border-radius:16px;overflow:hidden;">
-    <tr><td align="center" style="background:${BRAND.red};padding:18px 24px;">
-      <a href="${esc(site)}" style="font:700 22px Georgia,'Times New Roman',serif;color:#ffffff;letter-spacing:0.5px;text-decoration:none;">Abhyasi Matrimony</a>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="x-apple-disable-message-reformatting"><title>${esc(title)}</title></head>
+<body style="margin:0;padding:0;background:#ffffff;">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;">${esc(preheader || heading || title)}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff;"><tr><td align="center" style="padding:8px 0 24px;">
+  <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;">
+    <tr><td style="padding:22px 24px 22px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+        <td align="center" valign="middle">
+          <a href="${esc(site())}" style="text-decoration:none;">
+            <table role="presentation" cellpadding="0" cellspacing="0" align="center"><tr>
+              <td valign="middle"><img src="${asset("logo@2x.png")}" width="34" height="34" alt="AM" style="display:block;width:34px;height:34px;border:0;"></td>
+              <td valign="middle" style="padding-left:9px;font:700 19px Georgia,'Times New Roman',serif;color:${BRAND.red};white-space:nowrap;">Abhyasi Matrimony</td>
+            </tr></table>
+          </a>
+        </td>
+
+      </tr></table>
     </td></tr>
-    <tr><td>${bodyHtml}</td></tr>
-    <tr><td style="padding:18px 24px 24px;border-top:1px solid ${BRAND.line};">
-      <p style="margin:0;font:12px/1.5 Arial,sans-serif;color:${BRAND.muted};text-align:center;">
-        ${reason ? `${esc(reason)}<br>` : ""}Don't want these emails? Change your email settings <a href="${esc(settings)}" style="color:${BRAND.red};">here</a>.<br>
-        Abhyasi Matrimony &middot; <a href="${esc(site)}" style="color:${BRAND.muted};">abhyasimatrimony.com</a>
+    <tr><td style="background:${BRAND.panel};padding:38px 24px 40px;">
+      ${heading ? `<h1 style="margin:0 0 ${intro ? 10 : 26}px;font:700 25px/1.3 ${FONT};color:${BRAND.ink};text-align:center;">${esc(heading)}</h1>` : ""}
+      ${intro ? `<p style="margin:0 0 24px;font:15px/1.55 ${FONT};color:${BRAND.text};text-align:center;">${esc(intro)}</p>` : ""}
+      ${contentHtml || bodyHtml || ""}
+      ${button?.href && button?.label ? `<div style="height:30px;line-height:30px;">&nbsp;</div>${buttonHtml(button.href, button.label)}` : ""}
+    </td></tr>
+    <tr><td style="background:${BRAND.footer};padding:26px 24px 28px;">
+      <table role="presentation" cellpadding="0" cellspacing="0" align="center"><tr>
+        <td valign="middle" style="padding-right:10px;font:13px ${FONT};color:${BRAND.muted};">Download the mobile app:</td>
+        <td valign="middle"><a href="${PLAY_STORE}"><img src="${asset("google-play.png")}" width="100" height="30" alt="Get it on Google Play" style="display:block;width:100px;height:30px;border:0;"></a></td>
+      </tr></table>
+      <p style="margin:18px 0 0;font:12px/1.6 ${FONT};color:${BRAND.muted};text-align:center;">
+        ${footerNote ? `${esc(footerNote)}<br>` : ""}You have received this mail because your e-mail ID is registered with abhyasimatrimony.com.
+        This is a system generated e-mail, please don't reply to this message.<br>
+        <a href="${esc(settings)}" style="color:${BRAND.muted};text-decoration:underline;">Unsubscribe</a> &nbsp;&middot;&nbsp;
+        <a href="${esc(site())}/settings" style="color:${BRAND.muted};text-decoration:underline;">Notification settings</a>
       </p>
     </td></tr>
   </table>
@@ -74,4 +120,4 @@ function layout({ title, bodyHtml, unsubscribeUrl, reason }) {
 </body></html>`;
 }
 
-module.exports = { send, layout, esc, BRAND };
+module.exports = { send, layout, esc, BRAND, FONT, site, api, asset, PLAY_STORE };

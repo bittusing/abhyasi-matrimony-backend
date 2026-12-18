@@ -363,6 +363,7 @@ module.exports = {
         },
         "lifeStyleData": {
           "vibes": lifeStyleData?.vibes || [],
+          "prompts": require("../../services/members/prompts").withText(lifeStyleData?.prompts),
           "habits": lifeStyleData?.habits,
           "assets": lifeStyleData?.assets,
           "movies": lifeStyleData?.movies,

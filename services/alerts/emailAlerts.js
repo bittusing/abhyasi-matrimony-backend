@@ -9,16 +9,15 @@
  * (collection job_locks) makes sure that one process sends it, also with several PM2 instances.
  * Members are read 200 at a time with a short pause, at most ALERT_MAX_PER_RUN (default 2000) per day,
  * so a small server is not overloaded. Skipped: unverified members, hidden profiles, addresses that do not
- * look like email. Mail goes through services/mail/mailService (only logged unless IS_PROD=TRUE).
+ * look like email, mail kinds admins switched off (emailTemplates). Mail goes through services/mail/mailService (only logged unless IS_PROD=TRUE).
  */
 const mongoose = require("mongoose");
 const userSchema = require("../../schemas/user.schema");
 const mail = require("../mail/mailService");
 const { findMatches } = require("../members/matchService");
 const { getViewer, getCards } = require("../../helper_functions/getUsers");
-const { primaryPhotoId } = require("../../helper_functions/photoAccess");
 const { prefsOf, unsubscribeUrl } = require("../members/notificationPrefs");
-const { mailCard } = require("../mail/templates/profileCards");
+const { mailCard, recipientOf } = require("../mail/templates/profileCards");
 const { matchAlert } = require("../mail/templates/matchAlert");
 const { visitorAlert } = require("../mail/templates/visitorAlert");
 
@@ -34,7 +33,7 @@ function india(now) {
   return { date: t.toISOString().slice(0, 10), weekday: t.getUTCDay(), hour: t.getUTCHours() };
 }
 const sameIndianDay = (a, b) => Boolean(a) && india(new Date(a)).date === india(b).date;
-const toMailCards = (cards) => cards.map((card) => mailCard(card, primaryPhotoId(card.profilePic || [])));
+const toMailCards = (cards) => cards.map(mailCard);
 
 async function matchAlertFor(user, now) {
   const mode = prefsOf(user).email.matchAlert;
@@ -45,8 +44,9 @@ async function matchAlertFor(user, now) {
   const { filteredProfiles = [] } = await findMatches(user._id, "daily", { page: 1, limit: 30 });
   const fresh = filteredProfiles.filter((card) => !mailed.has(String(card.clientID))).slice(0, PER_MAIL);
   if (!fresh.length) return false;
-  const { subject, html, text } = matchAlert({ name: user.name, cards: toMailCards(fresh), unsubscribeUrl: unsubscribeUrl(user._id, "matchAlert") });
-  await mail.send({ to: user.email, subject, html, text });
+  const made = await matchAlert({ recipient: recipientOf(user), cards: toMailCards(fresh), unsubscribeUrl: unsubscribeUrl(user._id, "matchAlert") });
+  if (!made) return false; // switched off by admins: nothing is marked as mailed
+  await mail.send({ to: user.email, ...made });
   const ids = [...fresh.map((card) => String(card.clientID)), ...mailed].slice(0, KEEP_MAILED);
   await userSchema.updateOne({ _id: user._id }, { $set: { "alertState.matchAlertAt": now, "alertState.matchMailed": ids } });
   return true;
@@ -63,8 +63,9 @@ async function visitorAlertFor(user, now) {
   if (!fresh.length) return false;
   const cards = await getCards(fresh.slice(0, PER_MAIL), await getViewer(user._id));
   if (cards.length) {
-    const { subject, html, text } = visitorAlert({ name: user.name, cards: toMailCards(cards), total: fresh.length, unsubscribeUrl: unsubscribeUrl(user._id, "visitorAlert") });
-    await mail.send({ to: user.email, subject, html, text });
+    const made = await visitorAlert({ recipient: recipientOf(user), cards: toMailCards(cards), total: fresh.length, unsubscribeUrl: unsubscribeUrl(user._id, "visitorAlert") });
+    if (!made) return false; // switched off by admins: these visitors stay for a later mail
+    await mail.send({ to: user.email, ...made });
   }
   await userSchema.updateOne({ _id: user._id }, { $set: { "alertState.visitorAlertAt": now, "alertState.visitorsMailed": visitors.length } });
   return cards.length > 0;
@@ -93,7 +94,7 @@ async function runAlerts({ now = new Date(), max = Number(process.env.ALERT_MAX_
       .find(last ? { ...query, _id: { $gt: last } } : query)
       .sort({ _id: 1 })
       .limit(Math.min(BATCH, max - totals.members))
-      .select("name email notificationPrefs alertState visitors lastActiveAt")
+      .select("name gender email notificationPrefs alertState visitors lastActiveAt profilePic photoPrivacy")
       .lean();
     if (!users.length) break;
     for (const user of users) {

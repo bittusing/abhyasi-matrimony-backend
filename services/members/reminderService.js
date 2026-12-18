@@ -14,7 +14,8 @@ const userSchema = require("../../schemas/user.schema");
 const membershipService = require("../membership/membershipService");
 const { sendNotificationToUser } = require("../../helper_functions/notification");
 const { getViewer, getCards } = require("../../helper_functions/getUsers");
-const { primaryPhotoId } = require("../../helper_functions/photoAccess");
+const { mailCard, recipientOf } = require("../mail/templates/profileCards");
+const { unsubscribeUrl } = require("./notificationPrefs");
 const mail = require("../mail/mailService");
 const { interestReminder } = require("../mail/templates/interestReminder");
 
@@ -41,7 +42,7 @@ async function remind(userId, targetId) {
   const own = String(userId);
   const [me, target, interest] = await Promise.all([
     userSchema.findById(own).select("name blockList ignoreList memberShipExpiryDate planBenefits").lean(),
-    userSchema.findOne({ _id: targetId, isVerified: true }).select("name email blockList ignoreList notificationPrefs").lean(),
+    userSchema.findOne({ _id: targetId, isVerified: true }).select("name gender email blockList ignoreList notificationPrefs profilePic photoPrivacy").lean(),
     interestSchema.findOne({ requester_id: own, receiver_id: targetId }).lean(),
   ]);
   if (!target) throw fail("This profile is not available.");
@@ -91,25 +92,8 @@ async function emailReminder(senderId, target) {
   const viewer = await getViewer(target._id);
   const [card] = await getCards([senderId], viewer);
   if (!card) return;
-  const site = (process.env.WEBSITE_URL || "https://abhyasimatrimony.com").replace(/\/$/, "");
-  const api = (process.env.PUBLIC_API_URL || "https://api.abhyasimatrimony.com").replace(/\/$/, "");
-  const photoId = primaryPhotoId(card.profilePic || []);
-  const age = card.dob ? Math.floor((Date.now() - new Date(card.dob)) / (365.25 * 24 * 60 * 60 * 1000)) : null;
-  const height = card.height ? `${Math.floor(card.height / 12)}' ${card.height % 12}"` : null;
-  const { subject, html, text } = interestReminder({
-    receiverName: String(target.name || "").split(" ")[0],
-    sender: {
-      name: card.displayName,
-      age,
-      height,
-      place: [card.labels?.city, card.labels?.state].filter(Boolean).join(", "),
-      education: card.labels?.qualification,
-      occupation: card.labels?.occupation,
-      photoUrl: photoId ? `${api}/api/profile/file/${senderId}/${encodeURIComponent(photoId)}?w=300` : null,
-    },
-    links: { accept: `${site}/activity`, profile: `${site}/profile/${senderId}`, settings: `${site}/settings` },
-  });
-  await mail.send({ to: target.email, subject, html, text });
+  const made = await interestReminder({ recipient: recipientOf(target), card: mailCard(card), unsubscribeUrl: unsubscribeUrl(target._id, "contactAlert") });
+  if (made) await mail.send({ to: target.email, ...made });
 }
 
 /**

@@ -13,6 +13,7 @@ const { displayName } = require("../../helper_functions/profileLabels");
 const { INDIA, livesAbroad, incomeLabel } = require("../../helper_functions/money");
 const { lastSeenFor, phoneOpen, isInvisible } = require("../../helper_functions/privacyRules");
 const { canSeeProfile } = require("./privacy");
+const { withText: promptsWithText } = require("./prompts");
 
 const YES_NO = { Y: "Yes", N: "No" };
 const NOT_FILLED = "Not filled";
@@ -208,6 +209,7 @@ async function getProfileDetail(viewerId, targetId) {
       foodICook: show("foodICook", lifestyle?.foodICook),
       hobbies: all("hobbies", lifestyle?.hobbies),
       vibes: lifestyle?.vibes || [],
+      prompts: promptsWithText(lifestyle?.prompts),
       interest: all("interests", lifestyle?.interest),
       books: all("books", lifestyle?.books),
       dress: all("dressStyle", lifestyle?.dress),
