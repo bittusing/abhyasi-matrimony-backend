@@ -5,7 +5,9 @@ module.exports = {
   updatePreferenceDetails: async (req, res) => {
     let body = req.body;
     try {
-      const { age, height, income, country, residentialStatus, occupation, maritalStatus, religion, cast, education, horoscope, motherTongue, manglik } = body;
+      const { age, height, income, country, residentialStatus, occupation, maritalStatus, religion, education, horoscope, motherTongue, manglik } = body;
+      // The website and the app send the partner's caste as `caste`; it is stored as `cast`.
+      const cast = body.cast ?? body.caste;
       const preference = await toCodes({ age, height, income, country, residentialStatus, occupation, maritalStatus, religion, cast, education, horoscope, motherTongue, manglik });
       await preferenceSchema.findOneAndUpdate({ clientID: req.userId }, preference, { upsert: true });
       return res.send({
@@ -29,7 +31,8 @@ module.exports = {
       return res.send({
         code: "CH200",
         status: "success",
-        data:pd
+        // `caste` repeats `cast` for the website and the app, which read that name.
+        data: pd ? { ...pd.toObject(), caste: pd.cast } : pd
       }) 
     } catch(e) {
       console.error(e);

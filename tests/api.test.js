@@ -449,6 +449,16 @@ test("labels from older apps are saved as codes", async () => {
   assert.deepEqual([preference.maritalStatus, preference.age.min], [["pend", "div"], 21]);
 });
 
+test("partner caste saves and reads under the name the website and app use", async () => {
+  const member = await makeMember();
+  assert.equal((await api("PATCH", "/preference", { token: member.token, body: { caste: ["c1", "c2"] } })).status, 200);
+  assert.deepEqual((await schema("partnerPreference").findOne({ clientID: member.id }).lean()).cast, ["c1", "c2"]);
+  const read = await api("GET", "/preference", { token: member.token });
+  assert.deepEqual([read.body.data.cast, read.body.data.caste], [["c1", "c2"], ["c1", "c2"]]);
+  assert.equal((await api("PATCH", "/preference", { token: member.token, body: { caste: [] } })).status, 200);
+  assert.deepEqual((await schema("partnerPreference").findOne({ clientID: member.id }).lean()).cast, []);
+});
+
 test("public settings and plans need no login", async () => {
   assert.equal((await api("GET", "/settings/plans")).status, 200);
 });
