@@ -1373,3 +1373,48 @@ test("push token: saved after login, one phone belongs to one member; every push
   assert.equal(chat.android.notification.channelId, "abhyasi_updates");
   assert.deepEqual(messageFor("Hi", "there").data, { type: "general", route: "/" });
 });
+
+test("admin edits drop-down lists; options in use cannot be deleted", async () => {
+  const admin = await makeMember({ role: "admin" });
+  const member = await makeMember();
+  const call = (method, url, body) => api(method, `/chAdmin/dropdowns${url}`, { token: admin.token, body });
+  const lookupOf = async () => (await api("GET", "/lookup", { token: member.token })).body.lookupData[0];
+
+  const lists = (await call("GET", "")).body.lists;
+  assert.ok(lists.some((list) => list.key === "cities") && lists.some((list) => list.key === "casts"));
+
+  // Add, rename, refuse a duplicate; the public list changes at once
+  const added = (await call("POST", "/religion", { label: " Test  Faith " })).body.item;
+  assert.deepEqual([added.label, added.value], ["Test Faith", "test_faith"]);
+  assert.equal((await call("POST", "/religion", { label: "test faith" })).status, 400);
+  assert.ok((await lookupOf()).religion.some((option) => option.value === "test_faith"));
+  assert.equal((await call("PATCH", "/religion/test_faith", { label: "Test Belief" })).status, 200);
+  assert.equal((await lookupOf()).religion.find((option) => option.value === "test_faith").label, "Test Belief");
+
+  // In use: no delete; unused: deleted
+  await Personal.updateOne({ clientID: member.id }, { $set: { religion: "test_faith" } }, { upsert: true });
+  const page = (await call("GET", "/religion?q=belief")).body;
+  assert.deepEqual([page.total, page.items[0].used], [1, 1]);
+  assert.equal((await call("DELETE", "/religion/test_faith")).status, 409);
+  await Personal.updateOne({ clientID: member.id }, { $unset: { religion: 1 } });
+  assert.equal((await call("DELETE", "/religion/test_faith")).status, 200);
+  assert.ok(!(await lookupOf()).religion.some((option) => option.value === "test_faith"));
+
+  // Mirrored list and scale list
+  await call("POST", "/highestEducation", { label: "Test Degree" });
+  const both = await lookupOf();
+  assert.ok(both.highestEducation.some((o) => o.value === "test_degree") && both.qualification.some((o) => o.value === "test_degree"));
+  assert.equal((await call("POST", "/income", { label: "Rs. 1 Crore+" })).status, 400);
+
+  // Places: country, state, city; deleting the country removes its states and cities
+  const country = (await call("POST", "/countries", { label: "Testland" })).body.item;
+  const state = (await api("POST", `/chAdmin/dropdowns/states?country=${country.value}`, { token: admin.token, body: { label: "North" } })).body.item;
+  const city = (await api("POST", `/chAdmin/dropdowns/cities?state=${state.value}`, { token: admin.token, body: { label: "Capital" } })).body.item;
+  assert.equal((await call("GET", `/cities?state=${state.value}`)).body.items[0].label, "Capital");
+  await Personal.updateOne({ clientID: member.id }, { $set: { city: city.value } });
+  assert.equal((await call("DELETE", `/states/${state.value}?country=${country.value}`)).status, 409);
+  await Personal.updateOne({ clientID: member.id }, { $unset: { city: 1 } });
+  assert.equal((await call("DELETE", `/countries/${country.value}`)).status, 200);
+  assert.equal((await schema("state").countDocuments({ country_id: country.value })) + (await schema("city").countDocuments({ state_id: state.value })), 0);
+  assert.equal((await api("GET", "/chAdmin/dropdowns/religion", { token: member.token })).status >= 400, true);
+});

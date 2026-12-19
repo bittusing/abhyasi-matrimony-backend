@@ -95,4 +95,12 @@ router.put("/legal/:key", adminRoute(async (req) => ({ message: "Page saved. The
 router.delete("/legal/:key", adminRoute(async (req) => ({ message: "Page reset to the default text.", page: await legalPages.adminReset(req.params.key) })));
 router.post("/legal/preview", adminRoute(async (req) => legalPages.adminPreview(req.body)));
 
+// Drop-down lists: options of every list, countries, states and cities (services/admin/dropdowns.js)
+const dropdowns = require("../../services/admin/dropdowns");
+router.get("/dropdowns", adminRoute(async () => dropdowns.adminLists()));
+router.get("/dropdowns/:key", adminRoute(async (req) => dropdowns.adminList(req.params.key, req.query)));
+router.post("/dropdowns/:key", adminRoute(async (req) => dropdowns.adminAdd(req.params.key, req.body, req.query)));
+router.patch("/dropdowns/:key/:value", adminRoute(async (req) => dropdowns.adminRename(req.params.key, req.params.value, req.body, req.query)));
+router.delete("/dropdowns/:key/:value", adminRoute(async (req) => dropdowns.adminDelete(req.params.key, req.params.value, req.query)));
+
 module.exports = router;
