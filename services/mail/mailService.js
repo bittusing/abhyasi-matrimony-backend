@@ -57,7 +57,7 @@ const BRAND = {
 const FONT = "Roboto,'Helvetica Neue',Arial,sans-serif";
 const esc = (value) =>
   String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const site = () => (process.env.WEBSITE_URL || "https://abhyasimatrimony.com").replace(/\/$/, "");
+const site = () => (process.env.WEBSITE_URL || "https://www.abhyasimatrimony.com").replace(/\/$/, "");
 const api = () => (process.env.PUBLIC_API_URL || "https://api.abhyasimatrimony.com").replace(/\/$/, "");
 const asset = (name) => `${api()}/static/email/${name}`;
 const PLAY_STORE = "https://play.google.com/store/apps/details?id=com.heartfulness.matrimony";
