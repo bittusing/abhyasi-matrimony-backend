@@ -22,16 +22,33 @@ if (process.env.FIREBASE_SERVICE_ACCOUNT) {
 const GONE = ["messaging/registration-token-not-registered", "messaging/invalid-registration-token"];
 
 /**
- * Push to one member. `kind` is the app notification setting it falls under (see notificationPrefs);
- * by default it is worked out from the title. Members who switched that kind off get no push.
+ * What the phone does with a push. `route` is a website path (like the links in our emails); the app opens
+ * the matching page when the member taps it, the website would open the same page. `tag` replaces an
+ * earlier push with the same tag (several chat messages from one member show as one).
  */
-async function sendNotificationToUser(userId, title, body, kind = appKindOf(title)) {
+function messageFor(title, body, { type = "general", route = "/", tag } = {}) {
+  return {
+    notification: { title, body },
+    data: { type: String(type), route: String(route), ...(tag ? { tag: String(tag) } : {}) },
+    android: {
+      priority: "high",
+      notification: { channelId: "abhyasi_updates", color: "#A3124A", icon: "ic_stat_notify", ...(tag ? { tag: String(tag) } : {}) },
+    },
+  };
+}
+
+/**
+ * Push to one member. `link` is { type, route, tag } (see messageFor). `kind` is the app notification
+ * setting it falls under (see notificationPrefs); by default it is worked out from the title. Members who
+ * switched that kind off get no push.
+ */
+async function sendNotificationToUser(userId, title, body, link = {}, kind = appKindOf(title)) {
   if (!ready) return "Push notifications are not set up.";
   try {
     const user = await userSchema.findById(userId).select("-_id fcmToken notificationPrefs").lean();
     if (!user?.fcmToken) return "FCM token not found.";
     if (!appAllows(user, kind)) return "Turned off by the member.";
-    return await admin.messaging().send({ notification: { title, body }, token: user.fcmToken });
+    return await admin.messaging().send({ ...messageFor(title, body, link), token: user.fcmToken });
   } catch (error) {
     if (GONE.includes(error.code)) await userSchema.updateOne({ _id: userId }, { fcmToken: null }).catch(() => {});
     else console.error("Push notification error:", error.message);
@@ -40,13 +57,13 @@ async function sendNotificationToUser(userId, title, body, kind = appKindOf(titl
 }
 
 /** Sends one message to many members, 500 at a time. Returns how many phones got it. */
-async function sendNotificationToMany(query, title, body) {
+async function sendNotificationToMany(query, title, body, link = { type: "announcement", route: "/matches" }) {
   if (!ready) throw new Error("Push notifications are not set up on this server yet. Add the Firebase key first.");
   const users = await userSchema.find({ ...query, fcmToken: { $nin: [null, ""] } }).select("fcmToken").lean();
   let sent = 0;
   for (let i = 0; i < users.length; i += 500) {
     const batch = users.slice(i, i + 500);
-    const { responses, successCount } = await admin.messaging().sendEachForMulticast({ notification: { title, body }, tokens: batch.map(({ fcmToken }) => fcmToken) });
+    const { responses, successCount } = await admin.messaging().sendEachForMulticast({ ...messageFor(title, body, link), tokens: batch.map(({ fcmToken }) => fcmToken) });
     sent += successCount;
     const gone = batch.filter((user, index) => GONE.includes(responses[index].error?.code)).map(({ _id }) => _id);
     if (gone.length) await userSchema.updateMany({ _id: { $in: gone } }, { fcmToken: null });
@@ -54,4 +71,4 @@ async function sendNotificationToMany(query, title, body) {
   return { sent, phones: users.length };
 }
 
-module.exports = { sendNotificationToUser, sendNotificationToMany, isPushReady: () => ready };
+module.exports = { messageFor, sendNotificationToUser, sendNotificationToMany, isPushReady: () => ready };

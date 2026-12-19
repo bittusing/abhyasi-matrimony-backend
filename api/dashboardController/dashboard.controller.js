@@ -70,7 +70,7 @@ module.exports = {
     if (req.query?.preview === "1") return;
     // The member does not have to wait for this.
     recordVisit(req.userId, targetId)
-      .then((isFirstVisit) => isFirstVisit && notificationService.sendNotificationToUser(targetId, "Profile viewed!", "Someone visited your profile. Find out who's interested in you!"))
+      .then((isFirstVisit) => isFirstVisit && notificationService.sendNotificationToUser(targetId, "Profile viewed!", "Someone visited your profile. Find out who's interested in you!", { type: "profileVisitor", route: "/activity/visitors" }))
       .catch((error) => console.error("Could not record the visit:", error.message));
   }),
 

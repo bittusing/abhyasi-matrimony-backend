@@ -46,7 +46,7 @@ module.exports = {
       const { superInterestsLeft, already } = await makeSuper(own, targetId);
       if (already) return ok(res, "Super Interest already sent.", { isSuper: true });
       if (filtered) await interestSchema.updateOne({ requester_id: own, receiver_id: targetId, status: "new" }, { isFiltered: true });
-      else void sendNotificationToUser(targetId, "You got a Super Interest!", "Someone likes your profile a lot. See who it is!");
+      else void sendNotificationToUser(targetId, "You got a Super Interest!", "Someone likes your profile a lot. See who it is!", { type: "superInterest", route: "/activity/received" });
       if (!filtered && !hadInterest) void sendContactAlert("interestReceived", targetId, own);
       void sendOpening(own, targetId, "interest");
       return ok(res, "Super Interest sent.", { isSuper: true, superInterestsLeft });
@@ -60,7 +60,7 @@ module.exports = {
     );
     if (!upsertedCount) return ok(res, "Interest already sent.");
     // A filtered interest waits quietly under "Filtered interests".
-    if (!filtered) void sendNotificationToUser(targetId, "Interest received!", "You've received a new interest on your profile. Check it out now!");
+    if (!filtered) void sendNotificationToUser(targetId, "Interest received!", "You've received a new interest on your profile. Check it out now!", { type: "interestReceived", route: "/activity/received" });
     if (!filtered) void sendContactAlert("interestReceived", targetId, own);
     void sendOpening(own, targetId, "interest");
     return ok(res, received ? "Interest sent. They are interested in you too: accept their interest to connect." : "Interest sent successfully.");
@@ -100,7 +100,8 @@ module.exports = {
     void sendNotificationToUser(
       requesterId,
       accepted ? "Interest accepted!" : "Interest declined!",
-      accepted ? "An interest you sent has been accepted." : "An interest you sent has been declined. Keep searching for your match!"
+      accepted ? "An interest you sent has been accepted." : "An interest you sent has been declined. Keep searching for your match!",
+      accepted ? { type: "interestAccepted", route: `/profile/${req.userId}` } : { type: "interestDeclined", route: "/activity/declined-me" }
     );
     return ok(res, accepted ? "Interest accepted successfully." : "Interest declined successfully.");
   }),

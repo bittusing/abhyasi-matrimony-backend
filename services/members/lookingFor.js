@@ -1,4 +1,4 @@
-const { FILTERS, RANGES, isChosen, passes, cleanFilters } = require("./matchFilters");
+const { FILTERS, RANGES, isChosen, passes, preferenceFilters } = require("./matchFilters");
 const { getLookup, getLookupMaps, getCountries } = require("../../helper_functions/lookups");
 
 /** What a partner preference asks for, in the order of the profile page. `section` groups the rows. */
@@ -11,7 +11,7 @@ const asFacts = (details, lifestyle) => ({ ...details, education: details?.educa
 
 /** Every wish in somebody's partner preference, and whether the viewer fits it. */
 async function describeWishes(preference, viewerDetails, viewerLifestyle) {
-  const wishes = cleanFilters(preference);
+  const wishes = await preferenceFilters(preference);
   const me = asFacts(viewerDetails, viewerLifestyle);
   const [lookup, maps, countries] = await Promise.all([getLookup(), getLookupMaps(), getCountries()]);
   const countryNames = new Map(countries.map(({ value, label }) => [String(value), label]));

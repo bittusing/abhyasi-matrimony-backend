@@ -3,11 +3,13 @@
  *   GET/PATCH /api/account/notifications     App / Email / SMS notification settings
  *   GET/PATCH /api/account/openingMessages   messages sent with every interest and acceptance
  *   GET       /api/account/unsubscribe?t=…   the link at the bottom of alert emails (no login)
+ *   PUT       /api/account/fcmToken          the phone's push token, sent after login and whenever Firebase renews it
  */
 const router = require("express").Router();
 const { protectedRoute } = require("../../middlewares/auth");
 const prefs = require("../../services/members/notificationPrefs");
 const opening = require("../../services/members/openingMessages");
+const userSchema = require("../../schemas/user.schema");
 
 const handle = (work) => async (req, res) => {
   try {
@@ -20,6 +22,18 @@ const handle = (work) => async (req, res) => {
 
 router.get("/notifications", protectedRoute, handle(async (req) => ({ data: await prefs.getPrefs(req.userId) })));
 router.patch("/notifications", protectedRoute, handle(async (req) => ({ message: "Saved.", data: await prefs.savePrefs(req.userId, req.body) })));
+// One phone gets the pushes of one member: whoever signed in on it last.
+router.put(
+  "/fcmToken",
+  protectedRoute,
+  handle(async (req) => {
+    const token = typeof req.body?.fcmToken === "string" ? req.body.fcmToken.trim() : "";
+    if (!token || token.length > 4096) throw Object.assign(new Error("Push token is missing."), { status: 400 });
+    await userSchema.updateMany({ fcmToken: token, _id: { $ne: req.userId } }, { fcmToken: null });
+    await userSchema.updateOne({ _id: req.userId }, { fcmToken: token });
+    return { message: "Saved." };
+  })
+);
 router.get("/openingMessages", protectedRoute, handle(async (req) => ({ data: await opening.getOpening(req.userId) })));
 router.patch("/openingMessages", protectedRoute, handle(async (req) => ({ message: "Saved.", data: await opening.saveOpening(req.userId, req.body) })));
 

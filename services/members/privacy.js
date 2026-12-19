@@ -3,7 +3,7 @@ const personalDetailsSchema = require("../../schemas/personalDetails.schema");
 const lifestyleSchema = require("../../schemas/lifestyle.schema");
 const partnerPreferenceSchema = require("../../schemas/partnerPreference.schema");
 const interestSchema = require("../../schemas/interest.schema");
-const { cleanFilters, tester, castGroupsOf } = require("./matchFilters");
+const { preferenceFilters, tester, castGroupsOf } = require("./matchFilters");
 const { clearFacts } = require("./memberFacts");
 const rules = require("../../helper_functions/privacyRules");
 
@@ -33,7 +33,7 @@ const fitsWishes = (wishes, castGroups, ownerId) =>
 async function fitsCriteriaOf(ownerId, member) {
   if (!member) return false;
   const [preference, castGroups] = await Promise.all([partnerPreferenceSchema.findOne({ clientID: ownerId }).lean(), castGroupsOf()]);
-  return fitsWishes(cleanFilters(preference), castGroups, ownerId)(member);
+  return fitsWishes(await preferenceFilters(preference), castGroups, ownerId)(member);
 }
 
 /** An interest either way, or a shared contact either way. */

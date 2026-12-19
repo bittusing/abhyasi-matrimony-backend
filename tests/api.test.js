@@ -471,7 +471,7 @@ test("admin: settings change for everybody, members can be managed", async () =>
   assert.equal((await api("GET", "/settings")).body.data.supportEmail, "abhyasihelpdesk@gmail.com");
   assert.equal((await call("POST", "/settings", { supportEmail: "nope", supportPhone: "+91-9876543210" })).status, 400);
   assert.equal((await call("POST", "/settings", { supportEmail: "help@example.com", supportPhone: "+91-9876543210" })).status, 200);
-  assert.deepEqual((await api("GET", "/settings")).body.data, { supportEmail: "help@example.com", supportPhone: "+91-9876543210" });
+  assert.deepEqual((await api("GET", "/settings")).body.data, { supportEmail: "help@example.com", supportPhone: "+91-9876543210", castePreference: true });
 
   const overview = await call("GET", "/overview");
   assert.equal(overview.status, 200, JSON.stringify(overview.body));
@@ -1310,4 +1310,63 @@ test("profile fields: LinkedIn, whose number, parents' names, native place, horo
   assert.equal(byAdmin.status, 200, JSON.stringify(byAdmin.body));
   personal = await Personal.findOne({ clientID: member.id }).lean();
   assert.deepEqual([personal.dob.toISOString().slice(0, 10), personal.maritalStatus, personal.criticalEdits.dob], ["1992-08-18", "nvm", 1]);
+});
+
+test("caste preference: admins switch it off and on; saved castes are kept", async () => {
+  const admin = await makeMember({ role: "admin" });
+  const man = await makeMember({}, { gender: "M", country: "Test_Caste" });
+  const woman = await makeMember({}, { country: "Test_Caste", cast: "cY" });
+  const preference = () => api("GET", "/preference", { token: man.token });
+  const stored = async () => (await schema("partnerPreference").findOne({ clientID: man.id }).lean()).cast;
+  const daily = async () => (await api("POST", "/dashboard/matches", { token: man.token, body: { list: "daily", page: 1, filters: { country: ["Test_Caste"] } } })).body.filteredProfiles.map(({ clientID }) => String(clientID));
+  const toggle = (castePreference, token = admin.token) => api("POST", "/chAdmin/settings", { token, body: { castePreference } });
+
+  assert.equal((await api("GET", "/settings")).body.data.castePreference, true, "on by default");
+  assert.equal((await api("PATCH", "/preference", { token: man.token, body: { caste: ["cX"] } })).status, 200);
+  assert.ok(!(await daily()).includes(woman.id), "her caste is not the one he asked for");
+
+  // Only admins; only true or false; the contact details need not be sent again.
+  assert.notEqual((await toggle(false, man.token)).status, 200);
+  assert.equal((await toggle("maybe")).status, 400);
+  const before = (await api("GET", "/settings")).body.data;
+  const off = await toggle(false);
+  assert.equal(off.status, 200, JSON.stringify(off.body));
+  assert.deepEqual(off.body.settings, { ...before, castePreference: false });
+  assert.equal((await api("GET", "/settings")).body.data.castePreference, false);
+
+  // Off: a caste sent is ignored, none is read back, and matches leave the saved one out.
+  assert.equal((await api("PATCH", "/preference", { token: man.token, body: { caste: ["cZ"], maritalStatus: ["nvm"] } })).status, 200);
+  assert.deepEqual(await stored(), ["cX"]);
+  const read = (await preference()).body.data;
+  assert.deepEqual([read.cast, read.caste, read.maritalStatus], [undefined, undefined, ["nvm"]]);
+  assert.ok((await daily()).includes(woman.id));
+
+  // On again: the saved caste is back.
+  assert.equal((await toggle(true)).status, 200);
+  assert.deepEqual((await preference()).body.data.caste, ["cX"]);
+  assert.ok(!(await daily()).includes(woman.id));
+  assert.equal((await api("POST", "/chAdmin/settings", { token: admin.token, body: { supportEmail: "help@example.com", supportPhone: "+91-9876543210" } })).status, 200);
+  assert.equal((await api("GET", "/settings")).body.data.castePreference, true, "saving the contact details leaves the switch alone");
+});
+
+test("push token: saved after login, one phone belongs to one member; every push says which page to open", async () => {
+  const first = await makeMember();
+  const second = await makeMember();
+  const save = (token, fcmToken) => api("PUT", "/account/fcmToken", { token, body: { fcmToken } });
+  const tokenOf = async (member) => (await User.findById(member.id).select("fcmToken").lean()).fcmToken;
+
+  assert.equal((await api("PUT", "/account/fcmToken", { body: { fcmToken: "phone-A" } })).status, 401, "login needed");
+  assert.equal((await save(first.token, "")).status, 400);
+  assert.equal((await save(first.token, "phone-A")).status, 200);
+  assert.equal(await tokenOf(first), "phone-A");
+  // The second member logs in on the same phone: the first one no longer gets its pushes.
+  assert.equal((await save(second.token, "phone-A")).status, 200);
+  assert.deepEqual([await tokenOf(first), await tokenOf(second)], [null, "phone-A"]);
+
+  const { messageFor } = require("../helper_functions/notification");
+  const chat = messageFor("New message from Asha", "Tap to read and reply.", { type: "chat", route: "/messages/abc", tag: "chat-abc" });
+  assert.deepEqual(chat.data, { type: "chat", route: "/messages/abc", tag: "chat-abc" });
+  assert.equal(chat.android.notification.tag, "chat-abc");
+  assert.equal(chat.android.notification.channelId, "abhyasi_updates");
+  assert.deepEqual(messageFor("Hi", "there").data, { type: "general", route: "/" });
 });

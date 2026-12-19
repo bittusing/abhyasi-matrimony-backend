@@ -9,7 +9,7 @@ const { addLabels, displayName } = require("../../helper_functions/profileLabels
 const { getFacts } = require("./memberFacts");
 const { criteriaTest } = require("./privacy");
 const { addGunas, rankByGunas } = require("../astro/astroService");
-const { FILTERS, isChosen, passes, cleanFilters, tester, describeFilters, describeChips, castGroupsOf, hasPhoto, within } = require("./matchFilters");
+const { FILTERS, isChosen, passes, cleanFilters, preferenceFilters, tester, describeFilters, describeChips, castGroupsOf, hasPhoto, within } = require("./matchFilters");
 
 const DAY = 24 * 60 * 60 * 1000;
 const TOP_COUNT = 50;
@@ -113,7 +113,7 @@ async function getCandidates(viewer, name, q, filters) {
   ]);
   viewer.viewed = new Set(viewed.map(String));
 
-  const wishes = cleanFilters(preference);
+  const wishes = await preferenceFilters(preference);
   // Daily recommendations leave the age out: many members never changed the age they started with.
   if (!top) delete wishes.age;
 
@@ -149,7 +149,7 @@ function sortMembers(members, name, viewer) {
 /** Marks members who fit everything in the viewer's partner preference, when it asks for enough to mean something. */
 async function markCompatible(cards, viewer) {
   if (!cards.length) return;
-  const wishes = cleanFilters(await partnerPreferenceSchema.findOne({ clientID: viewer.id }).lean());
+  const wishes = await preferenceFilters(await partnerPreferenceSchema.findOne({ clientID: viewer.id }).lean());
   if (Object.keys(wishes).length < 4) return;
   const fits = tester(wishes, viewer);
   const ids = new Set(cards.map(({ clientID }) => String(clientID)));

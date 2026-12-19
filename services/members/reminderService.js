@@ -80,7 +80,7 @@ async function remind(userId, targetId) {
   if (!updated) throw fail("A reminder was just sent. Please try again later.");
 
   const first = String(me?.name || "A member").split(" ")[0];
-  void sendNotificationToUser(targetId, "Reminder received", `${first} sent you a reminder about their interest. Respond now!`);
+  void sendNotificationToUser(targetId, "Reminder received", `${first} sent you a reminder about their interest. Respond now!`, { type: "interestReminder", route: `/profile/${own}` });
   void emailReminder(own, target).catch((error) => console.error("Reminder email:", error.message));
 
   return { ...stateOf(updated, max), remindedAt: now };

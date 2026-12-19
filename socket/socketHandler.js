@@ -2,6 +2,19 @@ const jwt = require("jsonwebtoken");
 const chatService = require("../api/chatController/chat.service");
 const userSchema = require("../schemas/user.schema");
 const { PRIVACY_FIELDS, settingOf } = require("../helper_functions/privacyRules");
+const { displayName } = require("../helper_functions/profileLabels");
+const { sendNotificationToUser } = require("../helper_functions/notification");
+
+/** A member who is not connected hears about a new message by push; tapping it opens the chat. */
+async function pushChat(senderId, receiverId) {
+  const sender = await userSchema.findById(senderId).select("name heartsId").lean();
+  const name = (displayName(sender?.name) || `ABH-${sender?.heartsId ?? ""}`).split(" ")[0];
+  return sendNotificationToUser(receiverId, `New message from ${name}`, "Tap to read and reply.", {
+    type: "chat",
+    route: `/messages/${senderId}`,
+    tag: `chat-${senderId}`,
+  });
+}
 
 /** Members among these who chose "Hide From All" for their last seen: their online status is not shared. */
 async function hidingPresence(ids) {
@@ -90,6 +103,8 @@ module.exports = (io) => {
           io.to(receiver).emit("receive_message", payload);
           io.to(userId).emit("message_delivered", { messageId: saved._id, receiverId: receiver, tempId });
           await chatService.markAsDelivered([saved._id]);
+        } else {
+          void pushChat(userId, receiver).catch((error) => console.error("Chat push:", error.message));
         }
       } catch (error) {
         console.error("Send message error:", error.message);

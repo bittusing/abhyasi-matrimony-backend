@@ -73,7 +73,7 @@ async function shareContact(userId, targetId, share) {
   if (user.blockList?.includes(targetId)) throw new Error("You have blocked this member. Unblock them first.");
   if (!membershipService.hasBenefit(user, "contactSharing")) throw Object.assign(new Error("Choose a plan to share your contact details."), { upgradeRequired: true });
   const { modifiedCount } = await userSchema.updateOne({ _id: userId, contactSharedWith: { $ne: targetId } }, { $push: { contactSharedWith: targetId } });
-  if (modifiedCount) void sendNotificationToUser(targetId, "Contact shared with you!", "A member has shared their phone number with you. Open the app to see it.");
+  if (modifiedCount) void sendNotificationToUser(targetId, "Contact shared with you!", "A member has shared their phone number with you. Open the app to see it.", { type: "contactShared", route: `/profile/${userId}` });
 }
 
 /** Asks a member without a visible photo to show one. Asking again changes nothing. */
@@ -82,7 +82,7 @@ async function requestPhoto(userId, targetId) {
   const own = String(userId);
   const { matchedCount, modifiedCount } = await userSchema.updateOne({ _id: targetId, isVerified: true, blockList: { $ne: own } }, { $addToSet: { photoRequests: own } });
   if (!matchedCount) throw new Error("This profile is not available.");
-  if (modifiedCount) void sendNotificationToUser(targetId, "Photo request", "A member would like to see your photo. Add one to get more replies.");
+  if (modifiedCount) void sendNotificationToUser(targetId, "Photo request", "A member would like to see your photo. Add one to get more replies.", { type: "photoRequest", route: "/my-profile" });
 }
 
 module.exports = { requestPhoto, makeSuper, startSpotlight, shareContact };

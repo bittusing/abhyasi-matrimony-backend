@@ -1,5 +1,6 @@
 const { getLookup, getLookupMaps, getCountries, getStateMap, getCityMap } = require("../../helper_functions/lookups");
 const { canSeePhotos } = require("../../helper_functions/photoAccess");
+const { castePreferenceOn } = require("../settings");
 
 /**
  * Every filter of "Refine Matches", in the order in which members see them.
@@ -130,6 +131,13 @@ function cleanFilters(input) {
   return clean;
 }
 
+/** The filters of a saved partner preference. Its caste counts only while caste preference is switched on. */
+async function preferenceFilters(preference) {
+  const wishes = cleanFilters(preference);
+  if (wishes.cast && !(await castePreferenceOn())) delete wishes.cast;
+  return wishes;
+}
+
 const isChosen = (filter, chosen) => (filter.type === "range" ? filter.fields.some((name) => chosen[name]) : Boolean(chosen[filter.key]));
 
 function passes(filter, member, chosen, viewer) {
@@ -232,4 +240,4 @@ async function describeFilters(members, chosen, viewer, everybody) {
 
 const describeChips = (viewer) => smartOptions(viewer, ({ chip }) => chip);
 
-module.exports = { cleanFilters, tester, describeFilters, describeChips, castGroupsOf, hasPhoto, within, FILTERS, RANGES, isChosen, passes };
+module.exports = { cleanFilters, preferenceFilters, tester, describeFilters, describeChips, castGroupsOf, hasPhoto, within, FILTERS, RANGES, isChosen, passes };

@@ -6,6 +6,8 @@ const settingSchema = new mongoose.Schema(
     key: { type: String, default: "site", unique: true },
     supportEmail: String,
     supportPhone: String,
+    // Partner preference by caste; missing means on.
+    castePreference: Boolean,
   },
   { timestamps: true }
 );

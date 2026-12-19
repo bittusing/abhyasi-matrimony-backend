@@ -60,7 +60,7 @@ const esc = (value) =>
 const site = () => (process.env.WEBSITE_URL || "https://abhyasimatrimony.com").replace(/\/$/, "");
 const api = () => (process.env.PUBLIC_API_URL || "https://api.abhyasimatrimony.com").replace(/\/$/, "");
 const asset = (name) => `${api()}/static/email/${name}`;
-const PLAY_STORE = "https://play.google.com/store/apps/details?id=digi.coder.connectingheart";
+const PLAY_STORE = "https://play.google.com/store/apps/details?id=com.heartfulness.matrimony";
 
 /** The big pill button under the cards. */
 const buttonHtml = (href, label) =>

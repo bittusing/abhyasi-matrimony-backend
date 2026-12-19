@@ -202,7 +202,7 @@ async function requestHoroscope(userId, targetId) {
     { $addToSet: { horoscopeRequests: own } }
   );
   if (!matchedCount) throw new Error("This profile is not available.");
-  if (modifiedCount) void sendNotificationToUser(targetId, "Horoscope request", "A member would like to match kundlis with you. Add your time and place of birth.");
+  if (modifiedCount) void sendNotificationToUser(targetId, "Horoscope request", "A member would like to match kundlis with you. Add your time and place of birth.", { type: "horoscopeRequest", route: "/my-profile" });
 }
 
 module.exports = { myKundli, matchWith, addGunas, rankByGunas, requestHoroscope, astroOf, parseTime };

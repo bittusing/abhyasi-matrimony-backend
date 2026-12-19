@@ -123,7 +123,7 @@ const MAIL = {
 
 function notify(user, outcome, reason) {
   const m = MAIL[outcome];
-  void notification.sendNotificationToUser(String(user._id), m.push[0], m.push[1]);
+  void notification.sendNotificationToUser(String(user._id), m.push[0], m.push[1], { type: outcome === "verified" ? "badgeVerified" : "badgeRejected", route: "/my-profile" });
   if (!user.email) return;
   const intro = outcome === "rejected" ? `Reason: ${reason}. Please open Edit Profile in the app and send a clear photo of your ID proof again.` : m.intro;
   const html = mail.layout({ title: m.subject, heading: m.heading, intro, button: { href: `${mail.site()}/settings`, label: "Open Abhyasi Matrimony" } });

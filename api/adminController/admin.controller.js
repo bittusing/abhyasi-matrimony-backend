@@ -16,6 +16,7 @@ const { FEATURES } = require("../../services/membership/planFeatures");
 const { getSettings, updateSettings } = require("../../services/settings");
 const { deleteMember } = require("../../services/members/deleteMember");
 const { getProfileDetail } = require("../../services/members/profileDetailService");
+const { clearFacts } = require("../../services/members/memberFacts");
 const { MEMBERS, STATUSES, listMembers, exportMembers, memberId } = require("../../services/members/adminMembers");
 const { sendEmail } = require("../../helper_functions/sendEmail");
 const notification = require("../../helper_functions/notification");
@@ -66,7 +67,7 @@ const verifyMember = async (id) => {
   if (!member) throw new Error("Member not found.");
   // Verifying must also work when the mail service does not.
   void sendEmail(member.email, WELCOME(member.name), "Your profile is verified").catch(() => {});
-  void notification.sendNotificationToUser(id, "Your profile is verified!", "Log in to see your matches.");
+  void notification.sendNotificationToUser(id, "Your profile is verified!", "Log in to see your matches.", { type: "profileVerified", route: "/matches" });
 };
 
 module.exports = {
@@ -366,7 +367,12 @@ module.exports = {
       pushReady: notification.isPushReady(),
     });
   }),
-  updateAdminSettings: handle(async (req, res) => ok(res, { message: "Saved. The website and app show it within a minute.", settings: await updateSettings(req.body) })),
+  /** { supportEmail, supportPhone } together, and/or { castePreference: true | false } alone. */
+  updateAdminSettings: handle(async (req, res) => {
+    const settings = await updateSettings(req.body);
+    if (req.body.castePreference !== undefined) clearFacts(); // matches use the switch at once
+    return ok(res, { message: "Saved. The website and app show it within a minute.", settings });
+  }),
   /** { version, androidUrl?, iosUrl? }: one version for Android and iOS; older apps must update. */
   updateAppVersion: handle(async (req, res) => {
     const saved = await saveVersion({ version: text(req.body.version, 20), androidUrl: req.body.androidUrl, iosUrl: req.body.iosUrl });

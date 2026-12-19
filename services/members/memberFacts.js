@@ -5,7 +5,7 @@ const lifestyleSchema = require("../../schemas/lifestyle.schema");
 const membershipService = require("../membership/membershipService");
 const partnerPreferenceSchema = require("../../schemas/partnerPreference.schema");
 const { visibilityOf, settingOf } = require("../../helper_functions/privacyRules");
-const { cleanFilters } = require("./matchFilters");
+const { preferenceFilters } = require("./matchFilters");
 
 /**
  * What lists and filters need to know about every verified member, one set per gender.
@@ -31,6 +31,7 @@ async function load(gender) {
   // Members shown only to those who fit their partner preference keep it here, to test viewers against it.
   const strict = accounts.filter((account) => visibilityOf(account) === "criteria").map(({ _id }) => _id);
   const wishesOf = byMember(strict.length ? await partnerPreferenceSchema.find({ clientID: { $in: strict } }).lean() : []);
+  const wishes = new Map(await Promise.all(strict.map(async (id) => [String(id), await preferenceFilters(wishesOf.get(String(id)))])));
 
   return accounts.map(({ _id, description, planBenefits, profileVisibility, hiddenUntil, lastSeenPrivacy, ...account }) => {
     const privacy = { _id, memberShipExpiryDate: account.memberShipExpiryDate, planBenefits, profileVisibility, hiddenUntil, lastSeenPrivacy };
@@ -47,7 +48,7 @@ async function load(gender) {
       paid: membershipService.isActive(account),
       visibility: visibilityOf(privacy), // "all", "criteria", "incognito" or "hidden"
       lastSeen: settingOf(privacy, "lastSeenPrivacy"), // "all", "accepted" or "none"
-      ...(visibilityOf(privacy) === "criteria" ? { wishes: cleanFilters(wishesOf.get(id)) } : {}),
+      ...(visibilityOf(privacy) === "criteria" ? { wishes: wishes.get(id) } : {}),
     };
     const filled = [description, aboutMyCareer, family?.aboutMyFamily, facts.education, facts.occupation, facts.income, facts.height, facts.city, facts.religion, facts.motherTongue, facts.diet, facts.familyBasedOutOf].filter(Boolean);
     return { ...facts, completeness: filled.length / 12 };
