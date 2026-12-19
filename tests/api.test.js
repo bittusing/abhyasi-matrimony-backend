@@ -1418,3 +1418,272 @@ test("admin edits drop-down lists; options in use cannot be deleted", async () =
   assert.equal((await schema("state").countDocuments({ country_id: country.value })) + (await schema("city").countDocuments({ state_id: state.value })), 0);
   assert.equal((await api("GET", "/chAdmin/dropdowns/religion", { token: member.token })).status >= 400, true);
 });
+
+// ---- Reports, blocks, content filter and moderation (App Store guideline 1.2) ----
+const Report = schema("report");
+const supportEmail = async () => (await api("GET", "/settings")).body.data.supportEmail;
+const mailCount = (to, subject) => output.split("\n").filter((line) => line.startsWith(`[mail] ${to} ${subject}`)).length;
+const waitFor = async (check, ms = 3000) => {
+  for (let waited = 0; waited < ms; waited += 50) {
+    if (await check()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return false;
+};
+const heartsIdOf = async (member) => (await User.findById(member.id).lean()).heartsId;
+
+test("report: checks, one open report per pair, at most 10 a day, support is emailed", async () => {
+  const [reporter, target] = [await makeMember({}, { gender: "M" }), await makeMember()];
+  const admin = await makeMember({ role: "admin" });
+  const report = (body, token = reporter.token) => api("POST", "/report", { token, body });
+
+  assert.equal((await api("POST", "/report", { body: { targetUserId: target.id, reason: "fake" } })).status, 401);
+  for (const [body, why] of [
+    [{ targetUserId: reporter.id, reason: "fake" }, "own profile"],
+    [{ targetUserId: target.id, reason: "blocked" }, "blocked is not a member reason"],
+    [{ targetUserId: target.id, reason: "rude" }, "unknown reason"],
+    [{ targetUserId: target.id }, "no reason"],
+    [{ targetUserId: "not-an-id", reason: "fake" }, "bad id"],
+    [{ targetUserId: "64b000000000000000000000", reason: "fake" }, "no such member"],
+    [{ targetUserId: admin.id, reason: "fake" }, "admins are not members"],
+    [{ targetUserId: target.id, reason: "fake", messageId: "64b000000000000000000000" }, "message not between the two"],
+    [{ targetUserId: target.id, reason: "fake", context: "block" }, "members cannot send block context"],
+  ]) {
+    const { status, body: answer } = await report(body);
+    assert.equal(status, 400, why);
+    assert.equal(answer.status, "failed");
+  }
+
+  const support = await supportEmail();
+  const subject = "New report:";
+  const before = mailCount(support, subject);
+  const first = await report({ targetUserId: target.id, reason: "fake", details: "  Photos are of a film star  " });
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.deepEqual([first.body.code, first.body.status, first.body.success, first.body.message], ["CH200", "success", true, "Thank you. Our team will review this within 24 hours."]);
+  const second = await report({ targetUserId: target.id, reason: "money", details: "Asked me for money too" });
+  assert.equal(second.status, 200);
+  const saved = await Report.find({ reporterId: reporter.id, targetUserId: target.id }).lean();
+  assert.equal(saved.length, 1, "the open report is updated, not repeated");
+  assert.deepEqual([saved[0].reason, saved[0].details, saved[0].context, saved[0].status], ["money", "Asked me for money too", "profile", "open"]);
+  assert.ok(await waitFor(() => mailCount(support, subject) === before + 1), "support gets one email for the new report");
+
+  // 10 reports a day at most (reports already handled count too)
+  const fresh = await makeMember({}, { gender: "M" });
+  await Report.insertMany(Array.from({ length: 10 }, () => ({ reporterId: fresh.id, targetUserId: new mongoose.Types.ObjectId(), reason: "other", context: "profile", status: "dismissed" })));
+  const limited = await report({ targetUserId: target.id, reason: "abusive" }, fresh.token);
+  assert.equal(limited.status, 429);
+  assert.match(limited.body.message, /up to 10 reports a day/);
+  await Report.collection.updateMany({ reporterId: new mongoose.Types.ObjectId(fresh.id) }, { $set: { createdAt: new Date(Date.now() - 25 * 60 * 60 * 1000) } });
+  assert.equal((await report({ targetUserId: target.id, reason: "abusive" }, fresh.token)).status, 200, "older reports do not count");
+});
+
+test("block: recorded for the team, support emailed, and both members disappear for each other everywhere at once", async () => {
+  const flags = { chat: true, topProfiles: true, profileVisitors: true };
+  const a = await makeMember({ ...withPlan({}, flags), kycStatus: "verified" }, { gender: "M", country: "Test_Block" });
+  const b = await makeMember({ ...withPlan({}, flags), kycStatus: "verified" }, { country: "Test_Block" });
+  await photoOf(a);
+  await photoOf(b);
+  const lists = ["all", "daily", "new", "top"];
+  const matchIds = async (who, list) => {
+    const { status, body } = await api("POST", "/dashboard/matches", { token: who.token, body: { list, page: 1, limit: 50, filters: { country: ["Test_Block"] } } });
+    assert.equal(status, 200, `${list}: ${JSON.stringify(body)}`);
+    return body.filteredProfiles.map(({ clientID }) => String(clientID));
+  };
+  const idsOf = async (who, url, key = "filteredProfiles") => ((await api("GET", url, { token: who.token })).body[key] || []).map(({ clientID }) => String(clientID));
+  const chatIds = async (who) => (await api("GET", "/chat/list", { token: who.token })).body.data.map(({ userId }) => String(userId));
+  const say = (from, to, message) => api("POST", "/chat/sendMessage", { token: from.token, body: { receiverId: to.id, message } });
+
+  const seeEachOther = async (expected) => {
+    for (const list of lists) {
+      assert.equal((await matchIds(a, list)).includes(b.id), expected, `A sees B in ${list}: ${expected}`);
+      assert.equal((await matchIds(b, list)).includes(a.id), expected, `B sees A in ${list}: ${expected}`);
+    }
+  };
+  await seeEachOther(true);
+
+  // First block: gone from every match list and search, both ways; recorded for the team; support told
+  const support = await supportEmail();
+  const mailsBefore = mailCount(support, "Member blocked:");
+  const blocked = await api("POST", `/dashboard/blockProfile/${b.id}`, { token: a.token, body: { reason: "harassment", details: "Keeps messaging" } });
+  assert.equal(blocked.status, 200, JSON.stringify(blocked.body));
+  await seeEachOther(false);
+  assert.equal((await api("GET", `/auth/searchByProfileID/${await heartsIdOf(b)}`, { token: a.token })).status, 400, "search by ID: B for A");
+  assert.equal((await api("GET", `/auth/searchByProfileID/${await heartsIdOf(a)}`, { token: b.token })).status, 400, "search by ID: A for B");
+  assert.equal((await api("GET", `/dashboard/getDetailView1/${a.id}`, { token: b.token })).status, 400, "B cannot open A's profile");
+  const own = await api("GET", `/dashboard/getDetailView1/${b.id}?preview=1`, { token: a.token });
+  assert.equal(own.body.data.miscellaneous.isBlocked, true, "A sees B as blocked (to unblock)");
+  const record = await Report.find({ reporterId: a.id, targetUserId: b.id }).lean();
+  assert.equal(record.length, 1);
+  assert.deepEqual([record[0].reason, record[0].context, record[0].status], ["blocked", "block", "blocked"]);
+  assert.match(record[0].details, /Harassment.*Keeps messaging/);
+  assert.ok(await waitFor(() => mailCount(support, "Member blocked:") === mailsBefore + 1), "support gets a 'Member blocked' email");
+
+  // Unblock: back again, the record stays
+  assert.equal((await api("GET", `/dashboard/unblockProfile/${b.id}`, { token: a.token })).status, 200);
+  await seeEachOther(true);
+  assert.equal(await Report.countDocuments({ reporterId: a.id, targetUserId: b.id }), 1);
+
+  // Activity and chat between the two
+  await api("GET", `/dashboard/shortlist/${b.id}`, { token: a.token });
+  await api("GET", `/dashboard/shortlist/${a.id}`, { token: b.token });
+  await api("GET", `/dashboard/getDetailView1/${b.id}`, { token: a.token });
+  await api("GET", `/dashboard/getDetailView1/${a.id}`, { token: b.token });
+  assert.equal((await api("POST", "/interest/sendInterest", { token: b.token, body: { targetId: a.id } })).status, 200);
+  assert.equal((await say(a, b, "Namaste")).status, 200);
+  assert.ok(await waitFor(async () => (await User.findById(a.id).lean()).visitors?.includes(b.id) && (await User.findById(b.id).lean()).visitors?.includes(a.id)));
+  const visitors = (who) => idsOf(who, "/dashboard/getProfileVisitors?page=1");
+  const before = {
+    received: await idsOf(a, "/interest/getInterests"),
+    sent: await idsOf(b, "/dashboard/getMyInterestedProfiles"),
+    shortA: await idsOf(a, "/dashboard/getMyShortlistedProfiles", "shortlistedProfilesData"),
+    shortB: await idsOf(b, "/dashboard/getMyShortlistedProfiles", "shortlistedProfilesData"),
+    visitorsA: await visitors(a),
+    visitorsB: await visitors(b),
+    chatA: await chatIds(a),
+    chatB: await chatIds(b),
+  };
+  for (const [name, ids] of Object.entries(before)) assert.equal(ids.length, 1, `${name} before the block`);
+  assert.equal((await api("GET", "/chat/unreadCount", { token: b.token })).body.data.unreadCount, 1);
+
+  // Second block (the old GET address): gone from activity and chat, both ways
+  assert.equal((await api("GET", `/dashboard/blockProfile/${b.id}`, { token: a.token })).status, 200);
+  assert.deepEqual(await idsOf(a, "/interest/getInterests"), [], "interest received");
+  assert.deepEqual(await idsOf(b, "/dashboard/getMyInterestedProfiles"), [], "interest sent");
+  assert.deepEqual(await idsOf(a, "/dashboard/getMyShortlistedProfiles", "shortlistedProfilesData"), [], "A's shortlist");
+  assert.deepEqual(await idsOf(b, "/dashboard/getMyShortlistedProfiles", "shortlistedProfilesData"), [], "B's shortlist");
+  assert.deepEqual(await visitors(a), [], "A's visitors");
+  assert.deepEqual(await visitors(b), [], "B's visitors");
+  const countsA = (await api("GET", "/dashboard/activityCounts", { token: a.token })).body.totals;
+  assert.deepEqual([countsA.interestReceived, countsA.shortlisted, countsA.blocked], [0, 0, 1]);
+  assert.deepEqual(await chatIds(a), [], "chat list of A");
+  assert.deepEqual(await chatIds(b), [], "chat list of B");
+  assert.equal((await api("GET", "/chat/unreadCount", { token: b.token })).body.data.unreadCount, 0);
+  assert.equal((await say(a, b, "Hello again")).status, 400, "the blocker cannot write");
+  assert.equal((await say(b, a, "Why?")).status, 400, "the blocked member cannot write");
+  assert.equal((await api("POST", "/interest/sendInterest", { token: b.token, body: { targetId: a.id } })).status, 400);
+  assert.equal(await Report.countDocuments({ reporterId: a.id, targetUserId: b.id }), 1, "still one block record");
+
+  // Accepted lists
+  assert.equal((await api("GET", `/dashboard/unblockProfile/${b.id}`, { token: a.token })).status, 200);
+  assert.ok((await chatIds(a)).includes(b.id), "back after the unblock");
+  assert.equal((await api("POST", "/interest/updateInterest", { token: a.token, body: { _id: b.id, status: "accept" } })).status, 200);
+  assert.deepEqual(await idsOf(b, "/dashboard/getAcceptanceProfiles/acceptedMe"), [a.id]);
+  assert.deepEqual(await idsOf(a, "/dashboard/getAcceptanceProfiles/acceptedByMe"), [b.id]);
+  assert.equal((await api("GET", `/dashboard/blockProfile/${b.id}`, { token: a.token })).status, 200);
+  assert.deepEqual(await idsOf(b, "/dashboard/getAcceptanceProfiles/acceptedMe"), [], "accepted: A gone for B");
+  assert.deepEqual(await idsOf(a, "/dashboard/getAcceptanceProfiles/acceptedByMe"), [], "accepted: B gone for A");
+  assert.equal(await Report.countDocuments({ reporterId: a.id, targetUserId: b.id }), 1);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(mailCount(support, "Member blocked:"), mailsBefore + 1);
+});
+
+test("content filter: abusive words are masked in chat and profile texts; ordinary words stay", async () => {
+  const { maskText, hasBlocked } = require("../helper_functions/contentFilter");
+  assert.equal(maskText("You are a CHUTIYA and a b!tch"), "You are a ******* and a *****");
+  assert.equal(maskText("Tu madarchod hai, sh1t"), "Tu ********* hai, ****");
+  assert.equal(maskText("तू चूतिया है"), "तू ****** है");
+  const ordinary = "Main Gandhinagar se hoon, mujhe chutney, Scunthorpe aur Dickens pasand hain. Shital, Sushant, Lundin, class, passion, assistant, kutta, saala, kamina, haram.";
+  assert.equal(maskText(ordinary), ordinary);
+  assert.equal(hasBlocked(ordinary), false);
+  assert.equal(hasBlocked("bhosdike!"), true);
+
+  const man = await makeMember(withPlan({}, { chat: true }), { gender: "M" });
+  const woman = await makeMember();
+  const sent = await api("POST", "/chat/sendMessage", { token: man.token, body: { receiverId: woman.id, message: "Namaste ji, you chutiya" } });
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  assert.equal((await schema("chat").findById(sent.body.data.messageId).lean()).message, "Namaste ji, you *******");
+  const clean = await api("POST", "/chat/sendMessage", { token: man.token, body: { receiverId: woman.id, message: "Aap kaise hain? Gandhinagar mein chutney achhi milti hai." } });
+  assert.equal((await schema("chat").findById(clean.body.data.messageId).lean()).message, "Aap kaise hain? Gandhinagar mein chutney achhi milti hai.");
+
+  const edit = (body) => api("PATCH", "/personalDetails/editProfile", { token: woman.token, body });
+  assert.equal((await edit({ section: "about", description: "Mujhe Gandhinagar pasand hai. Fuck off" })).status, 200);
+  assert.equal((await User.findById(woman.id).lean()).description, "Mujhe Gandhinagar pasand hai. **** off");
+  assert.equal((await api("PATCH", "/profile", { token: woman.token, body: { description: "Simple girl, bhenchod" } })).status, 200);
+  assert.equal((await User.findById(woman.id).lean()).description, "Simple girl, ********");
+  assert.equal((await edit({ section: "family", aboutMyFamily: "Hum log harami nahi" })).status, 200);
+  assert.equal((await schema("familyDetails").findOne({ clientID: woman.id }).lean()).aboutMyFamily, "Hum log ****** nahi");
+  assert.equal((await api("PUT", "/personalDetails/prompts", { token: woman.token, body: { prompts: [{ q: "comfort_food", a: "Rajma, you bastard" }, { q: "best_trip", a: "Gandhinagar" }] } })).status, 200);
+  assert.deepEqual((await schema("lifestyle").findOne({ clientID: woman.id }).lean()).prompts.map(({ a }) => a), ["Rajma, you *******", "Gandhinagar"]);
+});
+
+test("admin reports: list, dismiss, remove content, suspend, overview counts; members cannot reach them", async () => {
+  const admin = await makeMember({ role: "admin" });
+  const call = (method, url, body, token = admin.token) => api(method, `/chAdmin${url}`, { token, body });
+  const reporter = await makeMember(withPlan({}, { chat: true }), { gender: "M", country: "Test_Mod" });
+  const viewer = await makeMember({}, { gender: "M", country: "Test_Mod" });
+  const target = await makeMember(withPlan({}, { chat: true }), { country: "Test_Mod" });
+  const other = await makeMember({}, { country: "Test_Mod" });
+
+  for (const [method, url] of [["GET", "/reports"], ["POST", "/reports/64b000000000000000000000/dismiss"], ["POST", "/reports/64b000000000000000000000/remove-content"], ["POST", "/reports/64b000000000000000000000/suspend"]]) {
+    assert.equal((await api(method, `/chAdmin${url}`, method === "POST" ? { body: {} } : {})).status, 401, url);
+    assert.equal((await call(method, url, method === "POST" ? {} : undefined, reporter.token)).status, 403, url);
+  }
+
+  const message = await api("POST", "/chat/sendMessage", { token: target.token, body: { receiverId: reporter.id, message: "Send me 5000 rupees now" } });
+  const messageId = message.body.data.messageId;
+  const photoId = await photoOf(target);
+  await api("PATCH", "/personalDetails/editProfile", { token: target.token, body: { section: "about", description: "Rude words here" } });
+  await api("PUT", "/personalDetails/prompts", { token: target.token, body: { prompts: [{ q: "best_trip", a: "Somewhere rude" }] } });
+  const report = async (who, body) => (await api("POST", "/report", { token: who.token, body: { targetUserId: target.id, ...body } })).body.reportId;
+  const chatReport = await report(reporter, { reason: "money", details: "Asked for money", context: "chat", messageId });
+  const profileReport = await report(viewer, { reason: "inappropriate_photo" });
+  const otherReport = (await api("POST", "/report", { token: viewer.token, body: { targetUserId: other.id, reason: "fake" } })).body.reportId;
+  await api("GET", `/dashboard/blockProfile/${target.id}`, { token: other.token });
+
+  const overview = (await call("GET", "/overview")).body;
+  const listed = await call("GET", "/reports?status=open&limit=50");
+  assert.equal(listed.status, 200, JSON.stringify(listed.body));
+  assert.deepEqual([overview.openReports, overview.blockReports], [listed.body.counts.open, listed.body.counts.blocked]);
+  assert.ok(overview.openReports >= 3 && overview.blockReports >= 1);
+  const { counts } = listed.body;
+  assert.equal(counts.all, counts.open + counts.blocked + counts.dismissed + counts.actioned);
+  assert.ok(listed.body.items.every(({ status }) => status === "open"));
+  assert.deepEqual([listed.body.page, listed.body.limit, listed.body.total], [1, 50, counts.open]);
+  const item = listed.body.items.find(({ id }) => id === chatReport);
+  assert.deepEqual(Object.keys(item).sort(), ["action", "actionNote", "context", "createdAt", "details", "handledAt", "id", "messageId", "messageText", "reason", "reporter", "status", "target"]);
+  assert.deepEqual([item.reason, item.details, item.context, item.messageId, item.messageText, item.action, item.handledAt], ["money", "Asked for money", "chat", messageId, "Send me 5000 rupees now", null, null]);
+  assert.deepEqual(item.reporter, { id: reporter.id, heartsId: await heartsIdOf(reporter), name: (await User.findById(reporter.id).lean()).name, isVerified: true });
+  assert.equal(item.target.id, target.id);
+  assert.equal(listed.body.items[0].createdAt >= listed.body.items.at(-1).createdAt, true, "newest first");
+  const blocks = (await call("GET", "/reports?status=blocked")).body.items;
+  assert.ok(blocks.some(({ reporter: r, target: t, context }) => r.id === other.id && t.id === target.id && context === "block"));
+  assert.ok((await call("GET", "/reports?status=all&limit=100")).body.items.length >= 4);
+
+  // Dismiss
+  const dismissed = await call("POST", `/reports/${otherReport}/dismiss`, { note: "Looks real" });
+  assert.equal(dismissed.status, 200, JSON.stringify(dismissed.body));
+  assert.deepEqual([dismissed.body.item.status, dismissed.body.item.actionNote, Boolean(dismissed.body.item.handledAt)], ["dismissed", "Looks real", true]);
+  assert.equal(String((await Report.findById(otherReport).lean()).handledBy), admin.id);
+  assert.equal((await call("POST", "/reports/64b000000000000000000000/dismiss", {})).status, 404);
+
+  // Remove content
+  assert.equal((await call("POST", `/reports/${chatReport}/remove-content`, { what: "everything" })).status, 400);
+  assert.equal((await call("POST", `/reports/${profileReport}/remove-content`, { what: "photo" })).status, 400, "which photo");
+  const removedMessage = await call("POST", `/reports/${chatReport}/remove-content`, { what: "message" });
+  assert.equal(removedMessage.status, 200, JSON.stringify(removedMessage.body));
+  assert.deepEqual([removedMessage.body.item.status, removedMessage.body.item.action, removedMessage.body.item.messageText], ["actioned", "contentRemoved", "[removed by Abhyasi Matrimony]"]);
+  assert.equal((await schema("chat").findById(messageId).lean()).message, "[removed by Abhyasi Matrimony]");
+  assert.equal((await call("POST", `/reports/${profileReport}/remove-content`, { what: "photo", photoId })).status, 200);
+  assert.equal((await User.findById(target.id).lean()).profilePic.length, 0);
+  assert.equal((await api("GET", `/profile/file/${target.id}/${photoId}`)).status, 404, "the photo file is gone");
+  assert.equal((await call("POST", `/reports/${profileReport}/remove-content`, { what: "about" })).status, 200);
+  assert.equal((await User.findById(target.id).lean()).description, "");
+  assert.equal((await call("POST", `/reports/${profileReport}/remove-content`, { what: "prompts", note: "Prompts too" })).status, 200);
+  assert.deepEqual((await schema("lifestyle").findOne({ clientID: target.id }).lean()).prompts, []);
+
+  // Suspend: hidden from everybody at once, no chat, other waiting reports on the member closed
+  const another = await report(viewer, { reason: "abusive" });
+  assert.ok((await api("POST", "/dashboard/matches", { token: viewer.token, body: { page: 1, filters: { country: ["Test_Mod"] } } })).body.filteredProfiles.some(({ clientID }) => String(clientID) === target.id));
+  const suspended = await call("POST", `/reports/${another}/suspend`, { note: "Abusive" });
+  assert.equal(suspended.status, 200, JSON.stringify(suspended.body));
+  assert.deepEqual([suspended.body.item.status, suspended.body.item.action, suspended.body.item.target.isVerified], ["actioned", "suspended", false]);
+  const member = await User.findById(target.id).lean();
+  assert.deepEqual([member.isVerified, member.screenName], [false, "underVerification"]);
+  assert.equal(await Report.countDocuments({ targetUserId: target.id, status: { $in: ["open", "blocked"] } }), 0, "every waiting report on the member is closed");
+  assert.equal((await Report.findOne({ reporterId: other.id, targetUserId: target.id }).lean()).action, "suspended");
+  assert.ok(!(await api("POST", "/dashboard/matches", { token: viewer.token, body: { page: 1, filters: { country: ["Test_Mod"] } } })).body.filteredProfiles.some(({ clientID }) => String(clientID) === target.id));
+  assert.equal((await api("GET", `/dashboard/getDetailView1/${target.id}`, { token: viewer.token })).status, 400);
+  assert.equal((await api("POST", "/chat/sendMessage", { token: target.token, body: { receiverId: reporter.id, message: "Hello" } })).status, 400, "a suspended member cannot chat");
+  assert.equal((await api("POST", "/chat/sendMessage", { token: reporter.token, body: { receiverId: target.id, message: "Hello" } })).status, 400);
+  assert.equal((await api("GET", "/auth/validateToken", { token: target.token })).body.screenName, "underVerification");
+});

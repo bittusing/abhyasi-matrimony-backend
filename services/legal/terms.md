@@ -74,6 +74,24 @@ Members must uphold safe usage practices and comply fully with these Terms.
 - Using secure devices and networks, and never deploying bots, scripts, or vulnerability scans on the application.
 - Making payments only to official Abhyasi Matrimony accounts; staff will never request direct transfers.
 
+## Zero Tolerance for Objectionable Content and Abusive Members
+
+Abhyasi Matrimony has zero tolerance for objectionable content and abusive behaviour. By using the app or the website you agree that you will not post, upload or send any objectionable content, including:
+
+- Abusive, offensive, hateful, threatening or discriminatory language, in your profile, photos, prompts or messages.
+- Nude, sexual, violent or otherwise inappropriate photos or text.
+- Harassment, bullying or stalking of other members, or contacting a member who has blocked you through any other means.
+- Fake profiles, impersonation, or asking other members for money.
+
+To keep the community safe:
+
+- Every member can report a profile or a message ("Report") and can block any member ("Block"). A blocked member disappears from your matches, searches, activity and chats at once, and can no longer see your profile or contact you.
+- Every report and every block reaches our team, and we review it within 24 hours.
+- Abusive words are filtered automatically from profiles and messages.
+- Content that breaks these Terms is removed, and members who post it or behave abusively are removed from the service.
+
+To report a concern directly, write to {{supportEmail}}.
+
 ## Communication & Notifications
 
 By registering, you consent to receive communications via email, calls, SMS, or WhatsApp, including promotional updates.

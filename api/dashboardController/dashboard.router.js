@@ -79,6 +79,7 @@ router.get("/activityCounts", protectedRoute, getActivityCounts);
 router.get("/getjustJoined", protectedRoute, getJustJoined);
 router.get("/shortlist/:id", protectedRoute, shortListProfile);
 router.get("/blockProfile/:id", protectedRoute, blockProfile);
+router.post("/blockProfile/:id", protectedRoute, blockProfile); // same, with an optional { reason, details } body
 router.get("/unshortlist/:id", protectedRoute, unShortListProfile);
 router.get("/getMyShortlistedProfiles",protectedRoute,getMyShortListedProfiles);
 router.get("/ignoreProfile/:id", protectedRoute, ignoreProfile);

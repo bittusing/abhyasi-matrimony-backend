@@ -7,6 +7,7 @@ const { getViewer } = require("../../helper_functions/getUsers");
 const { photosFor, primaryPhotoId } = require("../../helper_functions/photoAccess");
 const { displayName } = require("../../helper_functions/profileLabels");
 const { isHidden, isInvisible } = require("../../helper_functions/privacyRules");
+const { maskText } = require("../../helper_functions/contentFilter");
 
 const MAX_LENGTH = 4000;
 const idOf = (value) => new mongoose.Types.ObjectId(String(value));
@@ -19,11 +20,13 @@ const between = (a, b) => ({ $or: [{ sender_id: idOf(a), receiver_id: idOf(b) },
 async function checkChatAccess(senderId, receiverId) {
   if (!mongoose.isValidObjectId(receiverId) || String(senderId) === String(receiverId)) throw new Error("This member was not found.");
   const [sender, receiver, started] = await Promise.all([
-    userSchema.findById(senderId).select("memberShipExpiryDate planBenefits.flags blockList hiddenUntil").lean(),
+    userSchema.findById(senderId).select("isVerified memberShipExpiryDate planBenefits.flags blockList hiddenUntil").lean(),
     userSchema.findById(receiverId).select("isVerified blockList profileVisibility hiddenUntil memberShipExpiryDate planBenefits.flags").lean(),
     chatInitiationSchema.exists({ $or: [{ initiator_id: senderId, receiver_id: receiverId }, { initiator_id: receiverId, receiver_id: senderId }] }),
   ]);
   if (!sender) throw new Error("User not found");
+  // A member whose profile is not verified (or was suspended by an admin) cannot chat.
+  if (!sender.isVerified) return { canChat: false, alreadyInitiated: Boolean(started), reason: "not_verified", message: REASONS.not_verified };
   const blocks = (user, id) => (user.blockList || []).some((each) => String(each) === String(id));
   const no = (reason) => ({ canChat: false, alreadyInitiated: Boolean(started), reason, message: REASONS[reason] });
 
@@ -41,6 +44,7 @@ const REASONS = {
   unavailable: "This member is not available for chat.",
   blocked: "You have blocked this member. Unblock them to chat.",
   hidden: "Your profile is hidden. Unhide it in Settings to send messages.",
+  not_verified: "Your profile is not verified. You can chat once it is verified.",
   not_in_plan: "Chat is not included in your plan. Please upgrade to chat.",
   membership_expired: "You need a membership plan to start a chat.",
 };
@@ -56,7 +60,17 @@ async function sendMessage(senderId, receiverId, message, messageType = "text") 
     const pair = { initiator_id: senderId, receiver_id: receiverId };
     await chatInitiationSchema.updateOne(pair, { $setOnInsert: { ...pair, creditDeducted: false } }, { upsert: true });
   }
-  return chatSchema.create({ sender_id: senderId, receiver_id: receiverId, message: text, messageType });
+  // Abusive words are masked before the message is saved and sent (helper_functions/contentFilter.js).
+  return chatSchema.create({ sender_id: senderId, receiver_id: receiverId, message: maskText(text), messageType });
+}
+
+/** Ids of members this member has blocked or who blocked this member. Their chats are hidden. */
+async function blockedEitherWay(userId) {
+  const [me, blockedMe] = await Promise.all([
+    userSchema.findById(userId).select("blockList").lean(),
+    userSchema.distinct("_id", { blockList: String(userId) }),
+  ]);
+  return new Set([...(me?.blockList || []), ...blockedMe].map(String));
 }
 
 /** What a chat shows about the other member */
@@ -73,11 +87,14 @@ async function getChatHistory(userId, otherUserId, page = 1, limit = 50) {
   const [messages, totalMessages, other, viewer] = await Promise.all([
     chatSchema.find(query).sort({ createdAt: -1 }).skip(skip).limit(size).lean(),
     chatSchema.countDocuments(query),
-    userSchema.findById(otherUserId).select("name heartsId profilePic photoPrivacy isVerified").lean(),
+    userSchema.findById(otherUserId).select("name heartsId profilePic photoPrivacy isVerified blockList").lean(),
     getViewer(userId),
   ]);
+  // A member who blocked the viewer is not shown; one the viewer blocked is marked, so the app can offer "Unblock".
+  const blockedMe = (other?.blockList || []).some((id) => String(id) === String(userId));
   return {
-    member: other && (other.isVerified || totalMessages > 0) ? chatMember(other, viewer) : null,
+    member: other && !blockedMe && (other.isVerified || totalMessages > 0) ? chatMember(other, viewer) : null,
+    isBlocked: viewer.blocked.has(String(otherUserId)),
     messages: messages.reverse(), // oldest first
     totalMessages,
     currentPage: current,
@@ -89,7 +106,8 @@ async function getChatHistory(userId, otherUserId, page = 1, limit = 50) {
 /** All conversations with their last message and unread count, newest first. */
 async function getChatList(userId) {
   const me = idOf(userId);
-  const conversations = await chatSchema.aggregate([
+  const blocked = await blockedEitherWay(userId);
+  const all = await chatSchema.aggregate([
     { $match: { $or: [{ sender_id: me }, { receiver_id: me }] } },
     { $sort: { createdAt: -1 } },
     {
@@ -103,6 +121,8 @@ async function getChatList(userId) {
     },
     { $sort: { lastMessageTime: -1 } },
   ]);
+  // A block on either side removes the conversation from the list at once.
+  const conversations = all.filter(({ _id }) => !blocked.has(String(_id)));
   const [users, viewer] = await Promise.all([
     userSchema.find({ _id: { $in: conversations.map(({ _id }) => _id) } }).select("name heartsId profilePic photoPrivacy").lean(),
     getViewer(userId),
@@ -132,7 +152,10 @@ module.exports = {
   getChatList,
   markAsDelivered: (messageIds) => chatSchema.updateMany({ _id: { $in: messageIds } }, { $set: { isDelivered: true } }),
   markAsRead: (senderId, receiverId) => chatSchema.updateMany({ sender_id: senderId, receiver_id: receiverId, isRead: false }, { $set: { isRead: true } }),
-  getUnreadCount: (userId) => chatSchema.countDocuments({ receiver_id: userId, isRead: false }),
+  getUnreadCount: async (userId) => {
+    const blocked = [...(await blockedEitherWay(userId))].filter((id) => mongoose.isValidObjectId(id)).map(idOf);
+    return chatSchema.countDocuments({ receiver_id: userId, isRead: false, sender_id: { $nin: blocked } });
+  },
   /** Everyone this member has a conversation with */
   getChatPartners: async (userId) => {
     const rows = await chatInitiationSchema.find({ $or: [{ initiator_id: userId }, { receiver_id: userId }] }).select("-_id initiator_id receiver_id").lean();

@@ -14,6 +14,7 @@ const astroRouter = require("./api/astro/astro.router");
 const storiesRouter = require("./api/stories/stories.router");
 const accountRouter = require("./api/account/account.router");
 const verificationRouter = require("./api/verification/verification.router");
+const reportRouter = require("./api/report/report.router");
 // Aadhaar/PAN verification is switched off for now. To bring it back, undo these two lines.
 // const kycRouter = require("./api/kycController/kyc.router");
 const { getSiteSettings, getPublicPlans } = require("./api/commonApis/common.controller");
@@ -33,6 +34,7 @@ router.use("/api/astro", astroRouter);
 router.use("/api/stories", storiesRouter);
 router.use("/api/account", accountRouter);
 router.use("/api/verification", verificationRouter);
+router.use("/api/report", reportRouter);
 // router.use("/api/kyc", kycRouter);
 router.get("/api/settings", getSiteSettings);
 router.get("/api/settings/plans", getPublicPlans);

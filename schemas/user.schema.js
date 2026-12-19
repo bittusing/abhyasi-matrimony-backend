@@ -180,5 +180,7 @@ userSchema.index({ contactSharedWith: 1 });
 userSchema.index({ photoRequests: 1 });
 userSchema.index({ fcmToken: 1 }, { sparse: true });
 userSchema.index({ memberShipExpiryDate: 1 });
+// Abusive words in what members write are masked when saved (helper_functions/contentFilter.js)
+userSchema.plugin(require("../helper_functions/contentFilter").filterFields(["description"]));
 const User = mongoose.model('User', userSchema);
 module.exports = User;

@@ -21,10 +21,10 @@ const { MEMBERS, STATUSES, listMembers, exportMembers, memberId } = require("../
 const { sendEmail } = require("../../helper_functions/sendEmail");
 const notification = require("../../helper_functions/notification");
 const { signedSrcmPath } = require("../../helper_functions/signedFile");
-const { openPhotos, primaryPhotoId, plainId } = require("../../helper_functions/photoAccess");
+const { openPhotos, primaryPhotoId } = require("../../helper_functions/photoAccess");
 const AddonPurchase = require("../../schemas/addonPurchase.schema");
-const { s3Delete } = require("../../helper_functions/s3Helper");
-const { forgetPhoto } = require("../../helper_functions/photos");
+const { removeMemberPhoto } = require("../../services/members/memberFiles");
+const reports = require("../../services/moderation/reportService");
 
 const DAY = 24 * 60 * 60 * 1000;
 // "new" is waiting for an answer; a cancelled interest is deleted.
@@ -76,7 +76,7 @@ module.exports = {
     const now = new Date();
     const since = (days) => new Date(now.getTime() - days * DAY);
     const count = (query) => userSchema.countDocuments({ ...MEMBERS, ...query });
-    const [total, verified, pending, incomplete, joinedWeek, activeToday, withPlan, kycVerified, genders, interests, accepted, messagesWeek, deleted, revenue, reviews, signups] = await Promise.all([
+    const [total, verified, pending, incomplete, joinedWeek, activeToday, withPlan, kycVerified, genders, interests, accepted, messagesWeek, deleted, revenue, reviews, signups, reportCounts] = await Promise.all([
       count({}),
       count(STATUSES.verified),
       count(STATUSES.pending),
@@ -96,6 +96,7 @@ module.exports = {
         { $match: { ...MEMBERS, createdAt: { $gte: since(29) } } },
         { $group: { _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt", timezone: "Asia/Kolkata" } }, count: { $sum: 1 } } },
       ]),
+      reports.statusCounts(),
     ]);
     const perDay = new Map(signups.map(({ _id, count: joined }) => [_id, joined]));
     const indianDay = (date) => new Date(date.getTime() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
@@ -105,6 +106,9 @@ module.exports = {
       activity: { interests, accepted, messagesWeek },
       revenue: revenue.map(({ _id, amount, count: payments }) => ({ currency: _id, amount, payments })),
       reviews: { average: reviews[0]?.average || 0, count: reviews[0]?.count || 0 },
+      // Reports and blocks waiting for an admin (Admin → Reports); to be handled within 24 hours
+      openReports: reportCounts.open,
+      blockReports: reportCounts.blocked,
       signups: Array.from({ length: 30 }, (_, i) => indianDay(since(29 - i))).map((date) => ({ date, count: perDay.get(date) || 0 })),
     });
   }),
@@ -147,6 +151,7 @@ module.exports = {
   unverifyMember: handle(async (req, res) => {
     await findMember(req.params.id);
     await userSchema.updateOne({ _id: req.params.id }, { isVerified: false, screenName: "underVerification" });
+    clearFacts(); // gone from every list at once
     return ok(res, { message: "The profile is hidden until you verify it again." });
   }),
 
@@ -187,13 +192,7 @@ module.exports = {
 
   deleteMemberPhoto: handle(async (req, res) => {
     const member = await findMember(req.params.id);
-    const photo = member.profilePic?.find(({ id }) => id === plainId(req.params.photoId));
-    if (!photo) throw new Error("This photo was already deleted.");
-    await userSchema.updateOne({ _id: member._id }, { $pull: { profilePic: { id: photo.id } } });
-    if (photo.primary) await userSchema.updateOne({ _id: member._id, "profilePic.0": { $exists: true } }, { $set: { "profilePic.0.primary": true } });
-    s3Delete(photo.s3Link, process.env.DP_BUCKET_NAME)
-      .then(() => forgetPhoto(photo.s3Link))
-      .catch((error) => console.error("Could not delete the photo file:", error.message));
+    await removeMemberPhoto(member._id, req.params.photoId);
     return ok(res, { message: "Photo deleted." });
   }),
 

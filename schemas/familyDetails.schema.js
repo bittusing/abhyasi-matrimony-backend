@@ -31,5 +31,7 @@ const familySchema = new mongoose.Schema({
 
 // Fields that queries search by
 familySchema.index({ clientID: 1 });
+// Abusive words in what members write are masked when saved (helper_functions/contentFilter.js)
+familySchema.plugin(require("../helper_functions/contentFilter").filterFields(["aboutMyFamily"]));
 const Career = mongoose.model("FamilyDetails", familySchema);
 module.exports = Career;

@@ -128,5 +128,7 @@ const userSchema = new mongoose.Schema({
 // Fields that queries search by
 userSchema.index({ clientID: 1 });
 userSchema.index({ gender: 1, maritalStatus: 1, clientID: 1 });
+// Abusive words in what members write are masked when saved (helper_functions/contentFilter.js)
+userSchema.plugin(require("../helper_functions/contentFilter").filterFields(["aboutMe", "aboutMyCareer", "education.aboutEducation"]));
 const User = mongoose.model("PersonalDetails", userSchema);
 module.exports = User;

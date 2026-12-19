@@ -46,4 +46,22 @@ async function removeMemberFiles({ photos = [], idProofs = [] }) {
   return result;
 }
 
-module.exports = { removeMemberFiles };
+/**
+ * Removes one photo of a member (admin action, or a report handled by an admin): out of the profile at once,
+ * another photo becomes the main one, then the file and its resized copies are deleted in the background.
+ * Throws when the member has no such photo.
+ */
+async function removeMemberPhoto(memberId, photoId) {
+  const { plainId } = require("../../helper_functions/photoAccess");
+  const id = plainId(photoId);
+  const before = id ? await schema("user").findOneAndUpdate({ _id: memberId }, { $pull: { profilePic: { id } } }).select("profilePic").lean() : null;
+  const photo = before?.profilePic?.find((each) => each.id === id);
+  if (!photo) throw new Error("This photo was already deleted.");
+  if (photo.primary) await schema("user").updateOne({ _id: memberId, "profilePic.0": { $exists: true } }, { $set: { "profilePic.0.primary": true } });
+  s3Delete(photo.s3Link, process.env.DP_BUCKET_NAME)
+    .then(() => forgetPhoto(photo.s3Link))
+    .catch((error) => console.error("Could not delete the photo file:", error.message));
+  return photo;
+}
+
+module.exports = { removeMemberFiles, removeMemberPhoto };

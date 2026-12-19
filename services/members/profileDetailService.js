@@ -71,7 +71,8 @@ async function getProfileDetail(viewerId, targetId) {
     getLookupMaps(),
   ]);
   if (!target) throw new Error("This profile is no longer available.");
-  if (!own && includes(target.blockList, viewerId)) throw new Error("This profile is not available.");
+  // Members who are not verified (or were suspended by an admin) and members who blocked the viewer are not shown.
+  if (!own && (!target.isVerified || includes(target.blockList, viewerId))) throw new Error("This profile is not available.");
   if (!own && !(await canSeeProfile(viewerId, target))) throw new Error("This profile is not available.");
 
   const place = them || {};

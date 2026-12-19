@@ -95,6 +95,13 @@ router.put("/legal/:key", adminRoute(async (req) => ({ message: "Page saved. The
 router.delete("/legal/:key", adminRoute(async (req) => ({ message: "Page reset to the default text.", page: await legalPages.adminReset(req.params.key) })));
 router.post("/legal/preview", adminRoute(async (req) => legalPages.adminPreview(req.body)));
 
+// Reports and blocks by members (services/moderation/reportService.js): to be handled within 24 hours
+const reports = require("../../services/moderation/reportService");
+router.get("/reports", adminRoute(async (req) => reports.adminList(req.query)));
+router.post("/reports/:id/dismiss", adminRoute(async (req) => reports.dismiss(req.params.id, req.userId, req.body || {})));
+router.post("/reports/:id/remove-content", adminRoute(async (req) => reports.removeContent(req.params.id, req.userId, req.body || {})));
+router.post("/reports/:id/suspend", adminRoute(async (req) => reports.suspend(req.params.id, req.userId, req.body || {})));
+
 // Drop-down lists: options of every list, countries, states and cities (services/admin/dropdowns.js)
 const dropdowns = require("../../services/admin/dropdowns");
 router.get("/dropdowns", adminRoute(async () => dropdowns.adminLists()));

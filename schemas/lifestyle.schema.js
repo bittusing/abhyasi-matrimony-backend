@@ -35,5 +35,7 @@ const lifestyleSchema = new mongoose.Schema({
 
 // Fields that queries search by
 lifestyleSchema.index({ clientID: 1 });
+// Abusive words in what members write are masked when saved (helper_functions/contentFilter.js)
+lifestyleSchema.plugin(require("../helper_functions/contentFilter").filterFields(["prompts"]));
 const User = mongoose.model('LifeStyle', lifestyleSchema);
 module.exports = User;

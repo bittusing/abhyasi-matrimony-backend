@@ -18,6 +18,7 @@ const { startSpotlight, shareContact, requestPhoto } = require("../../services/m
 const { openPhotos } = require("../../helper_functions/photoAccess");
 const { getActivityList, getActivityCounts } = require("../../services/members/activityService");
 const { getProfileDetail, recordVisit } = require("../../services/members/profileDetailService");
+const reports = require("../../services/moderation/reportService");
 
 const PAGING = ["page", "limit", "q"];
 /** Older apps send their quick filters as ?filter=active,verified */
@@ -124,8 +125,15 @@ module.exports = {
   ignoreProfile: changeList("$addToSet", "ignoreList", "User ignored successfully."),
   unIgnoreProfile: changeList("$pull", "ignoreList", "Profile un-ignored successfully."),
   blockProfile: handle(async (req, res) => {
-    await shareContact(req.userId, req.params.id, false); // a blocked member loses the shared contact
-    return changeList("$addToSet", "blockList", "User blocked successfully.")(req, res);
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id) || String(id) === String(req.userId)) throw new Error("This profile was not found.");
+    await shareContact(req.userId, id, false); // a blocked member loses the shared contact
+    await userSchema.updateOne({ _id: req.userId }, { $addToSet: { blockList: String(id) } });
+    // Gone from every list at once, both ways (lists read the block lists on every request).
+    // The block is also recorded for the team (Admin → Reports) and support is told. A reason is optional.
+    const extra = { ...(req.query || {}), ...(req.body || {}) };
+    await reports.recordBlock(req.userId, id, { reason: extra.reason, details: extra.details }).catch((error) => console.error("Could not record the block:", error.message));
+    return ok(res, "User blocked successfully.");
   }),
   unblockProfile: changeList("$pull", "blockList", "Profile unblocked successfully."),
 

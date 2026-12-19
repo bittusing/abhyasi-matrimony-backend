@@ -20,7 +20,8 @@ const LISTS = {
   interestSent: { type: "interestSent", from: "sent", status: "new" },
   iDeclined: { type: "iDeclined", from: "received", status: "reject", keepDeclined: true },
   theyDeclined: { type: "theyDeclined", from: "sent", status: "reject" },
-  unlockedProfiles: { type: "unlockedProfiles", field: "unlockedProfiles", keepBlocked: true, keepDeclined: true },
+  // A blocked member leaves this list too (and comes back after an unblock: the unlock is kept).
+  unlockedProfiles: { type: "unlockedProfiles", field: "unlockedProfiles", keepDeclined: true },
   contactSharedWithMe: { type: "contactSharedWithMe", from: "shared" },
   contactSharedByMe: { type: "contactSharedByMe", field: "contactSharedWith", keepBlocked: true, keepDeclined: true },
   shortlisted: { type: "shortlistedProfile", field: "shortlistedProfiles", keepDeclined: true },

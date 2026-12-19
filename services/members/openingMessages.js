@@ -16,6 +16,7 @@ const interestSchema = require("../../schemas/interest.schema");
 const chatSchema = require("../../schemas/chat.schema");
 const chatInitiationSchema = require("../../schemas/chatInitiation.schema");
 const { emitToUser } = require("../../helper_functions/realtime");
+const { maskText } = require("../../helper_functions/contentFilter");
 
 const MAX = 500;
 const KINDS = ["interest", "acceptance"];
@@ -89,7 +90,7 @@ async function sendOpening(fromId, toId, kind) {
       const exists = await chatInitiationSchema.exists({ $or: [started, { initiator_id: toId, receiver_id: fromId }] });
       if (!exists) await chatInitiationSchema.updateOne(started, { $setOnInsert: { ...started, creditDeducted: false } }, { upsert: true });
     }
-    const saved = await chatSchema.create({ sender_id: fromId, receiver_id: toId, message: message.text, messageType: "text" });
+    const saved = await chatSchema.create({ sender_id: fromId, receiver_id: toId, message: maskText(message.text), messageType: "text" });
     const payload = {
       _id: saved._id,
       messageId: saved._id,
