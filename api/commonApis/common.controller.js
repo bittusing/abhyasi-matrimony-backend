@@ -15,7 +15,7 @@ const handle = (handler) => async (req, res) => {
 };
 const asMap = (req) => req.query.type === "hashmap";
 // The same for every member, so the browser may keep it for an hour.
-const cacheable = (res) => res.set("Cache-Control", "private, max-age=3600");
+const cacheable = (res) => res.set("Cache-Control", "private, max-age=300"); // admins can edit places: visitors see it within 5 minutes
 
 /** Members outside India choose their income in dollars. */
 async function incomeFor(userId, lookup) {
