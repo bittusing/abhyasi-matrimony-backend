@@ -1,7 +1,7 @@
 const { getLookupMaps, getStateMap, getCityMap } = require("./lookups");
 const { INDIA, incomeLabel } = require("./money");
 
-/** Members see "R Sharma", never the full name, until they unlock the contact. Single names stay private. */
+/** The short name, "R Sharma". The profile page shows the full name once the contact is open. Single names stay private (null). */
 function displayName(name) {
   const words = String(name || "").trim().split(/\s+/);
   if (words.length < 2) return null;

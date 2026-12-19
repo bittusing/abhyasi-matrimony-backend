@@ -402,6 +402,9 @@ test("contact sharing opens the contact for one member, without using a contact 
   assert.equal((await share(b, man.id)).status, 403, "part of a plan");
   assert.equal((await share(man, a.id)).status, 200);
   assert.deepEqual([await contact(a), await contact(b)], [`+91${man.phone}`, ""]);
+  const nameFor = async (viewer) => (await api("GET", `/dashboard/getDetailView1/${man.id}`, { token: viewer.token })).body.data.miscellaneous.displayName;
+  const full = (await User.findById(man.id).lean()).name;
+  assert.deepEqual([await nameFor(a), await nameFor(b)], [full, `${full[0]} ${full.split(" ").pop()}`], "full name once the contact is open, short name before");
   await api("GET", `/dashboard/unlockProfile/${man.id}`, { token: a.token });
   assert.equal((await User.findById(a.id).lean()).balances.contactViews, 1);
   const list = (url, member) => api("GET", `/dashboard/${url}?page=1`, { token: member.token }).then(({ body }) => body.filteredProfiles.map(({ clientID }) => clientID));

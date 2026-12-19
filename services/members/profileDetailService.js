@@ -118,7 +118,8 @@ async function getProfileDetail(viewerId, targetId) {
       city: home.city,
       gender: place.gender === "M" ? "Male" : "Female",
       heartsId: target.heartsId,
-      displayName: displayName(target.name),
+      // The full name once the contact is open (own profile, shared or unlocked); "R Sharma" before that.
+      displayName: (isUnlocked && String(target.name || "").trim()) || displayName(target.name) || `ABH-${target.heartsId}`,
       lastActiveAt: lastSeenFor(target, { own, accepted: sentInterest?.status === "accept" || receivedInterest?.status === "accept" }),
       phoneHidden: isUnlocked && !phoneShown, // the member shows the number to nobody, or only to interests
       // "new", "accept" or "reject"; null when no interest was sent in that direction

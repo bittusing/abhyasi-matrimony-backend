@@ -65,7 +65,7 @@ async function getCards(ids, viewer) {
     cards.push({
       ...item,
       heartsId: account.heartsId,
-      displayName: displayName(account.name),
+      displayName: displayName(account.name) || `ABH-${account.heartsId}`, // a one-word name stays private
       ...photosFor(account, viewer),
       lastActiveAt: lastSeenFor(account, { accepted: viewer.sentInterests.get(id) === "accept" || viewer.receivedInterests.get(id) === "accept" }),
       joinedAt: account.createdAt,
