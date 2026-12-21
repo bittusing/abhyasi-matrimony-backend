@@ -1441,6 +1441,10 @@ test("languages: the app's language names drop-down options; codes, heights and 
   assert.ok(await waitFor(async () => (await User.findById(member.id).lean()).language === "ta"));
   await lookupIn({ "Accept-Language": "hi" });
   assert.ok(await waitFor(async () => (await User.findById(member.id).lean()).language === "hi"));
+  // A one-off ?lang=en answer (the English biodata) does not change it
+  await api("GET", "/lookup?lang=en", { token: member.token, headers: { "Accept-Language": "hi" } });
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.equal((await User.findById(member.id).lean()).language, "hi");
 
   // Admin: the built-in Hindi draft, an own Hindi name, and back to the draft
   const call = (method, url, body) => api(method, `/chAdmin/dropdowns${url}`, { token: admin.token, body });

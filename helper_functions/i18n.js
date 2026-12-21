@@ -49,8 +49,11 @@ const messageText = (lang, text) => fromTable(MESSAGES[lang], text);
  * and answers with its messages in that language.
  */
 function languageMiddleware(req, res, next) {
-  const asked = languageOf(req.query?.lang) || languageOf(req.get("Accept-Language"));
+  const once = languageOf(req.query?.lang);
+  const asked = once || languageOf(req.get("Accept-Language"));
   req.lang = asked;
+  // ?lang= asks for one answer in another language (e.g. an English biodata): it is not the member's language.
+  req.langForOnce = Boolean(once);
   res.vary("Accept-Language"); // a cache must not give one language's answer to another
   if (MESSAGES[asked]) {
     const json = res.json.bind(res);

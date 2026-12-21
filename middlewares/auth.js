@@ -61,7 +61,7 @@ const protectedRoute = (req, res, next) => {
   if (!decoded) return;
   req.userId = decoded.userId;
   recordActivity(decoded.userId);
-  recordLanguage(decoded.userId, req.lang);
+  if (!req.langForOnce) recordLanguage(decoded.userId, req.lang);
   next();
 };
 
