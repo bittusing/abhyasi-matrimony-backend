@@ -27,6 +27,18 @@ const recordActivity = (userId) => {
     .catch((error) => console.error("Could not record activity:", error.message));
 };
 
+const lastLanguage = new Map();
+
+/** Remembers the language the member's app asks for, so that push and email use it. Written only when it changes. */
+const recordLanguage = (userId, lang) => {
+  if (!lang || lastLanguage.get(userId) === lang) return;
+  if (lastLanguage.size > 50000) lastLanguage.clear();
+  lastLanguage.set(userId, lang);
+  userSchema
+    .updateOne({ _id: userId, language: { $ne: lang } }, { $set: { language: lang } })
+    .catch((error) => console.error("Could not record the language:", error.message));
+};
+
 /** Verifies the token and puts its content on the request. Sends the answer itself when it is not valid. */
 const readToken = (req, res, purpose) => {
   const token = tokenFrom(req);
@@ -49,6 +61,7 @@ const protectedRoute = (req, res, next) => {
   if (!decoded) return;
   req.userId = decoded.userId;
   recordActivity(decoded.userId);
+  recordLanguage(decoded.userId, req.lang);
   next();
 };
 

@@ -21,8 +21,8 @@ const Otp = schema("otp");
 let server;
 let output = "";
 
-const api = async (method, url, { token, body, raw } = {}) => {
-  const response = await fetch(base + url, { method, headers: { ...(body ? { "Content-Type": "application/json" } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: raw || (body && JSON.stringify(body)) });
+const api = async (method, url, { token, body, raw, headers } = {}) => {
+  const response = await fetch(base + url, { method, headers: { ...(body ? { "Content-Type": "application/json" } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...headers }, body: raw || (body && JSON.stringify(body)) });
   const type = response.headers.get("content-type") || "";
   return { status: response.status, headers: response.headers, body: type.includes("json") ? await response.json() : Buffer.from(await response.arrayBuffer()) };
 };
@@ -1417,6 +1417,46 @@ test("admin edits drop-down lists; options in use cannot be deleted", async () =
   assert.equal((await call("DELETE", `/countries/${country.value}`)).status, 200);
   assert.equal((await schema("state").countDocuments({ country_id: country.value })) + (await schema("city").countDocuments({ state_id: state.value })), 0);
   assert.equal((await api("GET", "/chAdmin/dropdowns/religion", { token: member.token })).status >= 400, true);
+});
+
+test("languages: the app's language names drop-down options; codes, heights and castes stay; admins name options in Hindi", async () => {
+  const admin = await makeMember({ role: "admin" });
+  const member = await makeMember();
+  const lookupIn = async (headers, query = "") => (await api("GET", `/lookup${query}`, { token: member.token, headers })).body.lookupData[0];
+  const name = (lookup, list, value) => lookup[list].find((option) => String(option.value) === String(value))?.label;
+
+  const english = await lookupIn({});
+  const hindi = await lookupIn({ "Accept-Language": "hi" });
+  assert.deepEqual([name(english, "religion", "hin"), name(hindi, "religion", "hin")], ["Hindu", "हिंदू"]);
+  assert.equal(name(hindi, "maritalStatus", "nvm"), "अविवाहित");
+  assert.deepEqual(hindi.religion.map((o) => o.value), english.religion.map((o) => o.value), "codes never change");
+  assert.deepEqual(hindi.height, english.height, "heights are the same in every language");
+  assert.deepEqual(hindi.casts.slice(0, 5), english.casts.slice(0, 5), "castes keep their names");
+  assert.ok(hindi.religion.every((o) => !("labels" in o)));
+  assert.equal(name(await lookupIn({}, "?lang=hi"), "religion", "hin"), "हिंदू");
+  assert.equal(name(await lookupIn({ "Accept-Language": "hi-IN,hi;q=0.9,en;q=0.8" }), "religion", "hin"), "Hindu", "a browser's own list does not count");
+  assert.equal(name(await lookupIn({ "Accept-Language": "ta" }), "religion", "hin"), "Hindu", "languages without names yet show English");
+
+  // The member's language is remembered, for push and email
+  assert.ok(await waitFor(async () => (await User.findById(member.id).lean()).language === "ta"));
+  await lookupIn({ "Accept-Language": "hi" });
+  assert.ok(await waitFor(async () => (await User.findById(member.id).lean()).language === "hi"));
+
+  // Admin: the built-in Hindi draft, an own Hindi name, and back to the draft
+  const call = (method, url, body) => api(method, `/chAdmin/dropdowns${url}`, { token: admin.token, body });
+  const row = (await call("GET", "/religion?q=hindu")).body.items[0];
+  assert.deepEqual([row.names.hi, row.defaults.hi], ["", "हिंदू"]);
+  assert.deepEqual((await call("GET", "/casts")).body.list.languages, []);
+  const renamed = (await call("PATCH", "/religion/hin", { names: { hi: "हिन्दू धर्म" } })).body.item;
+  assert.deepEqual([renamed.label, renamed.names.hi], ["Hindu", "हिन्दू धर्म"]);
+  assert.equal(name(await lookupIn({ "Accept-Language": "hi" }), "religion", "hin"), "हिन्दू धर्म");
+  assert.equal(name(await lookupIn({}), "religion", "hin"), "Hindu");
+  await call("PATCH", "/religion/hin", { names: { hi: "" } });
+  assert.equal(name(await lookupIn({ "Accept-Language": "hi" }), "religion", "hin"), "हिंदू");
+  assert.equal((await call("PATCH", "/height/60", { names: { hi: "पाँच फ़ुट" } })).status, 400, "scales have only English names");
+  const added = (await call("POST", "/hobbies", { label: "Kite flying", names: { hi: "पतंगबाज़ी" } })).body.item;
+  assert.equal(name(await lookupIn({ "Accept-Language": "hi" }), "hobbies", added.value), "पतंगबाज़ी");
+  await call("DELETE", `/hobbies/${added.value}`);
 });
 
 // ---- Reports, blocks, content filter and moderation (App Store guideline 1.2) ----

@@ -14,6 +14,10 @@ const countrySchema = require("../../schemas/country.schema");
 const stateSchema = require("../../schemas/state.schema");
 const citySchema = require("../../schemas/city.schema");
 const { clearLookups } = require("../../helper_functions/lookups");
+const { defaultNameIn, translatable } = require("../../helper_functions/i18n");
+
+// Languages an admin can name options in, besides English
+const NAME_LANGUAGES = ["hi"];
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 
@@ -141,7 +145,21 @@ async function usageOf(list, values) {
 }
 
 /** What the admin can do with a list. */
-const rulesOf = ({ key, title, group, place, scale, keep }) => ({ key, title, group, place: !!place, scale: !!scale, canAdd: !scale, canDelete: !scale && !keep });
+const rulesOf = ({ key, title, group, place, scale, keep }) => ({
+  key, title, group, place: !!place, scale: !!scale, canAdd: !scale, canDelete: !scale && !keep,
+  // Names in other languages: not for places, scales, castes or calling codes
+  languages: place || scale || !translatable(key) ? [] : NAME_LANGUAGES,
+});
+
+/** An option's names in other languages: the admin's own (names) and the built-in draft (defaults). */
+function namesOf(list, item) {
+  const languages = rulesOf(list).languages;
+  if (!languages.length) return {};
+  return {
+    names: Object.fromEntries(languages.map((lang) => [lang, item.labels?.[lang] || ""])),
+    defaults: Object.fromEntries(languages.map((lang) => [lang, defaultNameIn(lang, list.key, item.label) || ""])),
+  };
+}
 
 /** The lists, by group, with their sizes. Places give only the number of countries: states and cities depend on the choice. */
 async function adminLists() {
@@ -170,7 +188,7 @@ async function adminList(key, query = {}) {
   const used = await usageOf(list, slice.map((item) => item.value));
   return {
     list: rulesOf(list),
-    items: slice.map(({ label, value }) => ({ label, value, used: list.scale || list.keep ? null : used.get(String(value)) || 0 })),
+    items: slice.map((item) => ({ label: item.label, value: item.value, ...namesOf(list, item), used: list.scale || list.keep ? null : used.get(String(item.value)) || 0 })),
     total: items.length,
     page,
     size,
@@ -202,6 +220,9 @@ async function adminAdd(key, body = {}, query = {}) {
   if (items.some((item) => sameText(item.label, label))) throw fail(`"${label}" is already in the list.`);
   const value = newCode(list, label, items);
   const item = { label, value };
+  const names = list.place ? undefined : cleanNames(list, body.names);
+  const given = Object.fromEntries(Object.entries(names || {}).filter(([, name]) => name));
+  if (Object.keys(given).length) item.labels = given;
 
   if (key === "countries") {
     await countrySchema.collection.insertOne({ ...item });
@@ -219,7 +240,7 @@ async function adminAdd(key, body = {}, query = {}) {
     await lookups().updateOne({}, update, { upsert: true });
   }
   clearLookups();
-  return { message: `"${label}" added.`, item: { ...item, used: 0 } };
+  return { message: `"${label}" added.`, item: { label, value, ...namesOf(list, item), used: 0 } };
 }
 
 /** The option with this code, as stored (a number in scale lists). */
@@ -229,12 +250,40 @@ async function findItem(list, value, where) {
   return item;
 }
 
+/** The names in other languages sent for an option: only allowed languages, trimmed; "" removes one. */
+function cleanNames(list, names) {
+  if (names === undefined) return undefined;
+  const allowed = rulesOf(list).languages;
+  if (!allowed.length) throw fail("This list has only English names.");
+  return Object.fromEntries(
+    Object.entries(names || {}).filter(([lang]) => allowed.includes(lang)).map(([lang, name]) => {
+      const text = typeof name === "string" ? name.replace(/\s+/g, " ").trim() : "";
+      if (text.length > 80) throw fail("Name can be at most 80 characters.");
+      return [lang, text];
+    })
+  );
+}
+
+/** Saves names in other languages on an option of the lookup document (and its mirror). */
+async function saveNames(list, value, names) {
+  const set = {};
+  const unset = {};
+  for (const [lang, name] of Object.entries(names)) (name ? set : unset)[lang] = name;
+  for (const key of [list.key, list.mirror].filter(Boolean)) {
+    const update = {};
+    if (Object.keys(set).length) update.$set = Object.fromEntries(Object.entries(set).map(([lang, name]) => [`${key}.$.labels.${lang}`, name]));
+    if (Object.keys(unset).length) update.$unset = Object.fromEntries(Object.keys(unset).map((lang) => [`${key}.$.labels.${lang}`, ""]));
+    if (Object.keys(update).length) await lookups().updateOne({ [`${key}.value`]: value }, update);
+  }
+}
+
 async function adminRename(key, value, body = {}, query = {}) {
   const list = await listOf(key);
-  const label = cleanLabel(body.label);
+  const names = cleanNames(list, body.names);
   const where = { country: body.country ?? query.country, state: body.state ?? query.state };
   const items = await itemsOf(list, where);
   const item = await findItem(list, value, where);
+  const label = body.label === undefined && names ? item.label : cleanLabel(body.label);
   if (items.some((each) => String(each.value) !== String(item.value) && sameText(each.label, label))) throw fail(`"${label}" is already in the list.`);
 
   if (key === "countries") await countrySchema.collection.updateOne({ value: item.value }, { $set: { label } });
@@ -245,10 +294,13 @@ async function adminRename(key, value, body = {}, query = {}) {
   } else {
     await lookups().updateOne({ [`${key}.value`]: item.value }, { $set: { [`${key}.$.label`]: label } });
     if (list.mirror) await lookups().updateOne({ [`${list.mirror}.value`]: item.value }, { $set: { [`${list.mirror}.$.label`]: label } });
+    if (names) await saveNames(list, item.value, names);
   }
   clearLookups();
   const used = (await usageOf(list, [item.value])).get(String(item.value));
-  return { message: "Name changed. Members who chose it see the new name.", item: { label, value: item.value, used: list.scale || list.keep ? null : used } };
+  const saved = { ...item, label, labels: { ...item.labels, ...names } };
+  for (const [lang, name] of Object.entries(names || {})) if (!name) delete saved.labels[lang];
+  return { message: "Name changed. Members who chose it see the new name.", item: { label, value: item.value, ...namesOf(list, saved), used: list.scale || list.keep ? null : used } };
 }
 
 async function adminDelete(key, value, query = {}) {

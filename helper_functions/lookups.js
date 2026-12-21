@@ -2,6 +2,7 @@ const lookupSchema = require("../schemas/lookup.schema");
 const countrySchema = require("../schemas/country.schema");
 const stateSchema = require("../schemas/state.schema");
 const citySchema = require("../schemas/city.schema");
+const { currentLanguage, localizeLookup, nameIn } = require("./i18n");
 
 // Drop-down options and places hardly ever change, so they are kept in memory for a while.
 const TTL = 10 * 60 * 1000;
@@ -27,10 +28,14 @@ async function cached(key, load) {
 /** label by value for one option list */
 const toMap = (options) => new Map((options || []).map((option) => [String(option.value), option.label]));
 
-const getLookup = () => cached("lookup", async () => (await lookupSchema.findOne().select("-_id").lean()) || {});
-const getLookupMaps = () =>
-  cached("lookupMaps", async () => {
-    const lookup = await getLookup();
+/** The lookup document as stored: English names, with the admins' names in other languages under `labels`. */
+const getStoredLookup = () => cached("lookup", async () => (await lookupSchema.findOne().select("-_id").lean()) || {});
+
+/** Every option list, named in the language of the request being answered (English outside a request). */
+const getLookup = (lang = currentLanguage()) => cached(`lookup:${lang}`, async () => localizeLookup(await getStoredLookup(), lang));
+const getLookupMaps = (lang = currentLanguage()) =>
+  cached(`lookupMaps:${lang}`, async () => {
+    const lookup = await getLookup(lang);
     return Object.fromEntries(Object.entries(lookup).filter(([, options]) => Array.isArray(options)).map(([name, options]) => [name, toMap(options)]));
   });
 
@@ -60,13 +65,16 @@ const ALIASES = { maritalStatus: { "pending divorce": "pend" } };
  * saved with a label would be missing from searches. Values that are codes already, or unknown, stay as they are.
  */
 async function toCodes(values) {
-  const lookup = await getLookup();
+  const lookup = await getStoredLookup();
+  const lang = currentLanguage();
   const codeOf = (field, value) => {
     if (typeof value !== "string") return value;
     const options = lookup[OPTIONS_OF[field]];
     if (!Array.isArray(options) || options.some((option) => String(option.value) === value)) return value;
     const label = value.trim().toLowerCase();
-    return options.find((option) => option.label.toLowerCase() === label)?.value ?? ALIASES[field]?.[label] ?? value;
+    // An English name, or the name in the member's language
+    const named = (option) => option.label.toLowerCase() === label || String(nameIn(lang, OPTIONS_OF[field], option)).toLowerCase() === label;
+    return options.find(named)?.value ?? ALIASES[field]?.[label] ?? value;
   };
   return Object.fromEntries(
     Object.entries(values).map(([field, value]) => [field, !OPTIONS_OF[field] ? value : Array.isArray(value) ? value.map((each) => codeOf(field, each)) : codeOf(field, value)])
@@ -75,4 +83,4 @@ async function toCodes(values) {
 
 const clearLookups = () => cache.clear();
 
-module.exports = { getLookup, getLookupMaps, getCountries, getStates, getCities, getStateMap, getCityMap, placeLabels, toCodes, clearLookups };
+module.exports = { getStoredLookup, getLookup, getLookupMaps, getCountries, getStates, getCities, getStateMap, getCityMap, placeLabels, toCodes, clearLookups };

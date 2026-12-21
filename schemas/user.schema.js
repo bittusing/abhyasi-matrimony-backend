@@ -67,6 +67,7 @@ const userSchema = new mongoose.Schema({
     default: Date.now,
   },
   lastActiveAt: Date,
+  language: { type: String, enum: ["en", "hi", "ta", "te", "kn", "ml"], default: "en" }, // the app's language: push and email follow it
   profilePic: [{
     s3Link: { type: String },
     id: { type: String },
