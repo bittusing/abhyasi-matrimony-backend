@@ -1457,6 +1457,13 @@ test("languages: the app's language names drop-down options; codes, heights and 
   const added = (await call("POST", "/hobbies", { label: "Kite flying", names: { hi: "पतंगबाज़ी" } })).body.item;
   assert.equal(name(await lookupIn({ "Accept-Language": "hi" }), "hobbies", added.value), "पतंगबाज़ी");
   await call("DELETE", `/hobbies/${added.value}`);
+
+  // Push notifications follow the member's language; unknown texts and English members get English
+  const { pushText } = require("../helper_functions/i18n");
+  assert.equal(pushText("hi", "Interest received!"), "नई रुचि मिली!");
+  assert.equal(pushText("hi", "New message from Riya"), "Riya का नया संदेश");
+  assert.equal(pushText("en", "Interest received!"), "Interest received!");
+  assert.equal(pushText("hi", "Diwali offer: 20% off"), "Diwali offer: 20% off");
 });
 
 // ---- Reports, blocks, content filter and moderation (App Store guideline 1.2) ----

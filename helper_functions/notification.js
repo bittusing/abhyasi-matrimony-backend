@@ -1,6 +1,7 @@
 const admin = require("firebase-admin");
 const userSchema = require("../schemas/user.schema");
 const { appKindOf, appAllows } = require("../services/members/notificationPrefs");
+const { pushText } = require("./i18n");
 
 /**
  * Push notifications need a Firebase service account. Put its JSON (or the JSON encoded as base64)
@@ -45,10 +46,11 @@ function messageFor(title, body, { type = "general", route = "/", tag } = {}) {
 async function sendNotificationToUser(userId, title, body, link = {}, kind = appKindOf(title)) {
   if (!ready) return "Push notifications are not set up.";
   try {
-    const user = await userSchema.findById(userId).select("-_id fcmToken notificationPrefs").lean();
+    const user = await userSchema.findById(userId).select("-_id fcmToken notificationPrefs language").lean();
     if (!user?.fcmToken) return "FCM token not found.";
     if (!appAllows(user, kind)) return "Turned off by the member.";
-    return await admin.messaging().send({ ...messageFor(title, body, link), token: user.fcmToken });
+    // In the language of the member's app
+    return await admin.messaging().send({ ...messageFor(pushText(user.language, title), pushText(user.language, body), link), token: user.fcmToken });
   } catch (error) {
     if (GONE.includes(error.code)) await userSchema.updateOne({ _id: userId }, { fcmToken: null }).catch(() => {});
     else console.error("Push notification error:", error.message);

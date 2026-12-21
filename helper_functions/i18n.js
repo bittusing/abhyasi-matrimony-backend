@@ -66,4 +66,16 @@ function withoutLabels(option) {
   return option;
 }
 
-module.exports = { LANGUAGES, DEFAULT, UNTRANSLATED, languageOf, languageMiddleware, currentLanguage, nameIn, defaultNameIn, localizeLookup, translatable: (key) => !UNTRANSLATED.has(key) };
+// Push notification texts, per language
+const PUSH = { hi: require("../services/i18n/push.hi") };
+
+/** A push notification text in one language; English when there is no such text. */
+function pushText(lang, text) {
+  const push = PUSH[lang];
+  if (!push || typeof text !== "string") return text;
+  if (push.texts[text]) return push.texts[text];
+  for (const [pattern, replacement] of push.patterns) if (pattern.test(text)) return text.replace(pattern, replacement);
+  return text;
+}
+
+module.exports = { pushText, LANGUAGES, DEFAULT, UNTRANSLATED, languageOf, languageMiddleware, currentLanguage, nameIn, defaultNameIn, localizeLookup, translatable: (key) => !UNTRANSLATED.has(key) };
