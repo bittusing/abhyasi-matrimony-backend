@@ -1464,6 +1464,15 @@ test("languages: the app's language names drop-down options; codes, heights and 
   assert.equal(pushText("hi", "New message from Riya"), "Riya का नया संदेश");
   assert.equal(pushText("en", "Interest received!"), "Interest received!");
   assert.equal(pushText("hi", "Diwali offer: 20% off"), "Diwali offer: 20% off");
+
+  // Messages of answers: in the app's language, also for errors; English without one
+  const wrong = (headers) => api("POST", "/auth/login", { body: { phoneNumber: "9999999999", password: "Nope@1234" }, headers });
+  const [en, hi] = [await wrong({}), await wrong({ "Accept-Language": "hi" })];
+  assert.equal(hi.status, en.status);
+  for (const key of ["message", "err"]) if (typeof en.body[key] === "string") assert.notEqual(hi.body[key], en.body[key], `${key} in Hindi`);
+  assert.equal((await api("GET", "/dashboard/nope", { token: member.token, headers: { "Accept-Language": "hi" } })).body.message, "नहीं मिला।");
+  const { messageText } = require("../helper_functions/i18n");
+  assert.equal(messageText("hi", "Please wait 30 seconds before asking for a new OTP."), "नया OTP माँगने से पहले कृपया 30 सेकंड रुकें।");
 });
 
 // ---- Reports, blocks, content filter and moderation (App Store guideline 1.2) ----

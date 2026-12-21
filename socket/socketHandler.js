@@ -4,6 +4,7 @@ const userSchema = require("../schemas/user.schema");
 const { PRIVACY_FIELDS, settingOf } = require("../helper_functions/privacyRules");
 const { displayName } = require("../helper_functions/profileLabels");
 const { sendNotificationToUser } = require("../helper_functions/notification");
+const { languageOf, messageText } = require("../helper_functions/i18n");
 
 /** A member who is not connected hears about a new message by push; tapping it opens the chat. */
 async function pushChat(senderId, receiverId) {
@@ -108,7 +109,12 @@ module.exports = (io) => {
         }
       } catch (error) {
         console.error("Send message error:", error.message);
-        socket.emit("error", { message: error.message, type: error.type, tempId });
+        // In the language of the member's app: the one it connected with, else the one saved on the account
+        const lang =
+          languageOf(socket.handshake.auth?.lang) ||
+          languageOf(socket.handshake.headers["accept-language"]) ||
+          (await userSchema.findById(userId).select("-_id language").lean().catch(() => null))?.language;
+        socket.emit("error", { message: messageText(lang, error.message), type: error.type, tempId });
       }
     });
 

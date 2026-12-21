@@ -31,11 +31,37 @@ function languageOf(value) {
   return LANGUAGES.includes(base) ? base : undefined;
 }
 
-/** Express middleware: puts the asked language on req.lang (or undefined when none was asked) for this request. */
+// API messages members see (`message`, `err`, `error` of an answer), per language
+const MESSAGES = { hi: require("../services/i18n/messages.hi") };
+
+/** A text in one language from a { texts, patterns } table; the English text when there is none. */
+function fromTable(table, text) {
+  if (!table || typeof text !== "string") return text;
+  if (table.texts[text]) return table.texts[text];
+  for (const [pattern, replacement] of table.patterns) if (pattern.test(text)) return text.replace(pattern, replacement);
+  return text;
+}
+
+const messageText = (lang, text) => fromTable(MESSAGES[lang], text);
+
+/**
+ * Express middleware: puts the asked language on req.lang (or undefined when none was asked) for this request,
+ * and answers with its messages in that language.
+ */
 function languageMiddleware(req, res, next) {
   const asked = languageOf(req.query?.lang) || languageOf(req.get("Accept-Language"));
   req.lang = asked;
   res.vary("Accept-Language"); // a cache must not give one language's answer to another
+  if (MESSAGES[asked]) {
+    const json = res.json.bind(res);
+    res.json = (body) => {
+      if (body && typeof body === "object" && !Array.isArray(body)) {
+        const named = ["message", "err", "error"].filter((key) => typeof body[key] === "string");
+        if (named.length) body = { ...body, ...Object.fromEntries(named.map((key) => [key, messageText(asked, body[key])])) };
+      }
+      return json(body);
+    };
+  }
   store.run({ lang: asked || DEFAULT }, next);
 }
 
@@ -70,12 +96,6 @@ function withoutLabels(option) {
 const PUSH = { hi: require("../services/i18n/push.hi") };
 
 /** A push notification text in one language; English when there is no such text. */
-function pushText(lang, text) {
-  const push = PUSH[lang];
-  if (!push || typeof text !== "string") return text;
-  if (push.texts[text]) return push.texts[text];
-  for (const [pattern, replacement] of push.patterns) if (pattern.test(text)) return text.replace(pattern, replacement);
-  return text;
-}
+const pushText = (lang, text) => fromTable(PUSH[lang], text);
 
-module.exports = { pushText, LANGUAGES, DEFAULT, UNTRANSLATED, languageOf, languageMiddleware, currentLanguage, nameIn, defaultNameIn, localizeLookup, translatable: (key) => !UNTRANSLATED.has(key) };
+module.exports = { pushText, messageText, LANGUAGES, DEFAULT, UNTRANSLATED, languageOf, languageMiddleware, currentLanguage, nameIn, defaultNameIn, localizeLookup, translatable: (key) => !UNTRANSLATED.has(key) };
