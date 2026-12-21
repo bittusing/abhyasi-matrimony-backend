@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { retryOnDuplicate } = require("../../helper_functions/retryDuplicate");
 const interestSchema = require("../../schemas/interest.schema");
 const userSchema = require("../../schemas/user.schema");
 const { sendNotificationToUser } = require("../../helper_functions/notification");
@@ -53,10 +54,12 @@ module.exports = {
     }
 
     // One interest per pair, also when the button is pressed twice quickly.
-    const { upsertedCount } = await interestSchema.updateOne(
-      { requester_id: own, receiver_id: targetId },
-      { $setOnInsert: { status: "new", timeStamp: new Date(), ...(filtered ? { isFiltered: true } : {}) } },
-      { upsert: true }
+    const { upsertedCount } = await retryOnDuplicate(() =>
+      interestSchema.updateOne(
+        { requester_id: own, receiver_id: targetId },
+        { $setOnInsert: { status: "new", timeStamp: new Date(), ...(filtered ? { isFiltered: true } : {}) } },
+        { upsert: true }
+      )
     );
     if (!upsertedCount) return ok(res, "Interest already sent.");
     // A filtered interest waits quietly under "Filtered interests".

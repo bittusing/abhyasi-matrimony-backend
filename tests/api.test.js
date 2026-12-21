@@ -1743,3 +1743,13 @@ test("admin reports: list, dismiss, remove content, suspend, overview counts; me
   assert.equal((await api("POST", "/chat/sendMessage", { token: reporter.token, body: { receiverId: target.id, message: "Hello" } })).status, 400);
   assert.equal((await api("GET", "/auth/validateToken", { token: target.token })).body.screenName, "underVerification");
 });
+
+test("interests: many quick presses, plain or Super, still make one interest per pair", async () => {
+  const man = await makeMember(withPlan({ superInterests: 5 }), { gender: "M" });
+  const [a, b] = [await makeMember(), await makeMember()];
+  const press = (id, extra = {}) => api("POST", "/interest/sendInterest", { token: man.token, body: { targetId: id, ...extra } });
+  await Promise.all(Array.from({ length: 6 }, () => press(a.id)));
+  await Promise.all(Array.from({ length: 4 }, () => press(b.id, { super: true })));
+  const count = (id) => schema("interest").countDocuments({ requester_id: man.id, receiver_id: id });
+  assert.deepEqual([await count(a.id), await count(b.id)], [1, 1]);
+});

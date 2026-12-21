@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { retryOnDuplicate } = require("../../helper_functions/retryDuplicate");
 const userSchema = require("../../schemas/user.schema");
 const interestSchema = require("../../schemas/interest.schema");
 const membershipService = require("../membership/membershipService");
@@ -22,7 +23,9 @@ async function makeSuper(userId, targetId) {
   if (current && current.status !== "new") throw new Error("This member has already answered your interest.");
 
   // Claim the interest first: of several quick presses only one goes on to spend from the plan.
-  const before = await interestSchema.findOneAndUpdate(pair, { $setOnInsert: { status: "new", isSuper: true, timeStamp: new Date() } }, { upsert: true, new: false }).lean();
+  const before = await retryOnDuplicate(() =>
+    interestSchema.findOneAndUpdate(pair, { $setOnInsert: { status: "new", isSuper: true, timeStamp: new Date() } }, { upsert: true, new: false }).lean()
+  );
   if (before) {
     const { modifiedCount } = await interestSchema.updateOne({ ...pair, status: "new", isSuper: { $ne: true } }, { isSuper: true, timeStamp: new Date() });
     if (!modifiedCount) return { already: true };

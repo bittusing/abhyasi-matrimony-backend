@@ -27,7 +27,9 @@ const interestSchema = new mongoose.Schema({
   openingSent: { interest: Boolean, acceptance: Boolean },
 });
 
-interestSchema.index({ requester_id: 1, receiver_id: 1 });
+// One interest per pair: two quick presses must not make two. (On an existing database the old index is
+// replaced by scripts/dedupeInterests.js, which first merges duplicate pairs.)
+interestSchema.index({ requester_id: 1, receiver_id: 1 }, { unique: true });
 interestSchema.index({ receiver_id: 1, status: 1 });
 
 const Interest = mongoose.model("interests_summary", interestSchema);
