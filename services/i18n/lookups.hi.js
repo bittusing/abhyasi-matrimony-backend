@@ -190,7 +190,7 @@ module.exports = {
   "Trendy in line with the latest fashion": "ट्रेंडी - नए फ़ैशन के साथ",
 
   // Account deletion reasons
-  "I found my match on connecting hearts": "मुझे Abhyasi Matrimony पर जीवनसाथी मिल गया", "I found my match elsewhere": "मुझे कहीं और जीवनसाथी मिल गया",
+  "I found my match on Abhyasi Matrimony": "मुझे Abhyasi Matrimony पर जीवनसाथी मिल गया", "I found my match elsewhere": "मुझे कहीं और जीवनसाथी मिल गया",
   "I am unhappy with services": "मैं सेवाओं से संतुष्ट नहीं हूँ", "Marry later/create profile later": "बाद में शादी / बाद में प्रोफ़ाइल बनाऊँगा",
   "I have to do some changes in my profile": "मुझे अपनी प्रोफ़ाइल में बदलाव करने हैं", "Privacy issues": "निजता की चिंता", "Other reasons": "अन्य कारण",
 };
