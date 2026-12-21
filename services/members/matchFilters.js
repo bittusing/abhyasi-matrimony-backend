@@ -1,4 +1,5 @@
 const { getLookup, getLookupMaps, getCountries, getStateMap, getCityMap } = require("../../helper_functions/lookups");
+const { uiText } = require("../../helper_functions/i18n");
 const { canSeePhotos } = require("../../helper_functions/photoAccess");
 const { castePreferenceOn } = require("../settings");
 
@@ -165,7 +166,8 @@ async function castGroupsOf() {
 const smartOptions = (viewer, only = () => true) =>
   SMART.filter(only)
     .map(({ value, label }) => ({ value, label: typeof label === "function" ? label(viewer.details) : label }))
-    .filter(({ label }) => label);
+    .filter(({ label }) => label)
+    .map((option) => ({ ...option, label: uiText(option.label) })); // in the app's language
 
 /**
  * All filters with their options and how many members each option would show together with the other chosen filters.
@@ -235,7 +237,19 @@ async function describeFilters(members, chosen, viewer, everybody) {
     options.sort((a, b) => b.count - a.count || String(a.label).localeCompare(String(b.label)));
     return { key, title, type: "options", any, options };
   });
-  return { total, groups };
+  return { total, groups: groups.map(inLanguage) };
+}
+
+/** A filter group with its fixed texts in the app's language (option names from lists are named already). */
+function inLanguage(group) {
+  const named = (option) => ({ ...option, label: uiText(String(option.label)), ...(option.group ? { group: uiText(option.group) } : {}) });
+  return {
+    ...group,
+    title: uiText(group.title),
+    ...(group.any ? { any: uiText(group.any) } : {}),
+    ...(group.options ? { options: group.options.map(named) } : {}),
+    ...(group.fields ? { fields: group.fields.map((field) => ({ ...field, title: uiText(field.title), options: field.options.map(named) })) } : {}),
+  };
 }
 
 const describeChips = (viewer) => smartOptions(viewer, ({ chip }) => chip);

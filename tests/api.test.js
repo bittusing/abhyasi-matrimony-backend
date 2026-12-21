@@ -1475,7 +1475,10 @@ test("languages: the app's language names drop-down options; codes, heights and 
   assert.equal(hi.status, en.status);
   for (const key of ["message", "err"]) if (typeof en.body[key] === "string") assert.notEqual(hi.body[key], en.body[key], `${key} in Hindi`);
   assert.equal((await api("GET", "/dashboard/nope", { token: member.token, headers: { "Accept-Language": "hi" } })).body.message, "नहीं मिला।");
-  const { messageText } = require("../helper_functions/i18n");
+  const { messageText, uiText } = require("../helper_functions/i18n");
+  assert.deepEqual([uiText("From Uttar Pradesh", "hi"), uiText("Active today", "hi"), uiText("Active today", "en")], ["Uttar Pradesh से", "आज एक्टिव", "Active today"]);
+  const panel = (await api("POST", "/dashboard/matchFilters", { token: member.token, body: {}, headers: { "Accept-Language": "hi" } })).body;
+  if (panel.groups) assert.ok(panel.groups.some((group) => group.title === "धर्म" || group.title === "स्मार्ट फ़िल्टर"), "filter titles in Hindi");
   assert.equal(messageText("hi", "Please wait 30 seconds before asking for a new OTP."), "नया OTP माँगने से पहले कृपया 30 सेकंड रुकें।");
 });
 

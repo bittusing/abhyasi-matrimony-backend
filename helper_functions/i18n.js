@@ -101,4 +101,10 @@ const PUSH = { hi: require("../services/i18n/push.hi") };
 /** A push notification text in one language; English when there is no such text. */
 const pushText = (lang, text) => fromTable(PUSH[lang], text);
 
-module.exports = { pushText, messageText, LANGUAGES, DEFAULT, UNTRANSLATED, languageOf, languageMiddleware, currentLanguage, nameIn, defaultNameIn, localizeLookup, translatable: (key) => !UNTRANSLATED.has(key) };
+// Texts the server builds for the app's screens (filter chips and panel), per language
+const UI = { hi: require("../services/i18n/ui.hi") };
+
+/** A screen text in the language of the request being answered; English when there is none. */
+const uiText = (text, lang = currentLanguage()) => fromTable(UI[lang], text);
+
+module.exports = { uiText, pushText, messageText, LANGUAGES, DEFAULT, UNTRANSLATED, languageOf, languageMiddleware, currentLanguage, nameIn, defaultNameIn, localizeLookup, translatable: (key) => !UNTRANSLATED.has(key) };
