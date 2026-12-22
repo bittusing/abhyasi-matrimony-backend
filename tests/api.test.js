@@ -1419,7 +1419,7 @@ test("admin edits drop-down lists; options in use cannot be deleted", async () =
   assert.equal((await api("GET", "/chAdmin/dropdowns/religion", { token: member.token })).status >= 400, true);
 });
 
-test("languages: the app's language names drop-down options; codes, heights and castes stay; admins name options in Hindi", async () => {
+test("languages: the app's language names drop-down options; codes, heights and castes stay; admins name options in each language", async () => {
   const admin = await makeMember({ role: "admin" });
   const member = await makeMember();
   const lookupIn = async (headers, query = "") => (await api("GET", `/lookup${query}`, { token: member.token, headers })).body.lookupData[0];
@@ -1435,10 +1435,16 @@ test("languages: the app's language names drop-down options; codes, heights and 
   assert.ok(hindi.religion.every((o) => !("labels" in o)));
   assert.equal(name(await lookupIn({}, "?lang=hi"), "religion", "hin"), "हिंदू");
   assert.equal(name(await lookupIn({ "Accept-Language": "hi-IN,hi;q=0.9,en;q=0.8" }), "religion", "hin"), "Hindu", "a browser's own list does not count");
-  assert.equal(name(await lookupIn({ "Accept-Language": "ta" }), "religion", "hin"), "Hindu", "languages without names yet show English");
+  // Every app language has its own names: Tamil, Telugu, Kannada, Malayalam
+  const south = { ta: "இந்து", te: "హిందూ", kn: "ಹಿಂದೂ", ml: "ഹിന്ദു" };
+  for (const [lang, hindu] of Object.entries(south)) {
+    const lookup = await lookupIn({ "Accept-Language": lang });
+    assert.equal(name(lookup, "religion", "hin"), hindu, lang);
+    assert.deepEqual(lookup.height, english.height, `${lang}: heights stay`);
+  }
 
   // The member's language is remembered, for push and email
-  assert.ok(await waitFor(async () => (await User.findById(member.id).lean()).language === "ta"));
+  assert.ok(await waitFor(async () => (await User.findById(member.id).lean()).language === "ml"));
   await lookupIn({ "Accept-Language": "hi" });
   assert.ok(await waitFor(async () => (await User.findById(member.id).lean()).language === "hi"));
   // A one-off ?lang=en answer (the English biodata) does not change it
@@ -1468,6 +1474,8 @@ test("languages: the app's language names drop-down options; codes, heights and 
   assert.equal(pushText("hi", "New message from Riya"), "Riya का नया संदेश");
   assert.equal(pushText("en", "Interest received!"), "Interest received!");
   assert.equal(pushText("hi", "Diwali offer: 20% off"), "Diwali offer: 20% off");
+  assert.equal(pushText("ta", "New message from Riya"), "Riya இடமிருந்து புதிய மெசேஜ்");
+  assert.equal(pushText("ml", "Interest received!"), "പുതിയ താൽപ്പര്യം ലഭിച്ചു!");
 
   // Messages of answers: in the app's language, also for errors; English without one
   const wrong = (headers) => api("POST", "/auth/login", { body: { phoneNumber: "9999999999", password: "Nope@1234" }, headers });
@@ -1480,6 +1488,13 @@ test("languages: the app's language names drop-down options; codes, heights and 
   const panel = (await api("POST", "/dashboard/matchFilters", { token: member.token, body: {}, headers: { "Accept-Language": "hi" } })).body;
   if (panel.groups) assert.ok(panel.groups.some((group) => group.title === "धर्म" || group.title === "स्मार्ट फ़िल्टर"), "filter titles in Hindi");
   assert.equal(messageText("hi", "Please wait 30 seconds before asking for a new OTP."), "नया OTP माँगने से पहले कृपया 30 सेकंड रुकें।");
+  for (const lang of ["ta", "te", "kn", "ml"]) {
+    assert.notEqual(messageText(lang, "Please wait 30 seconds before asking for a new OTP."), "Please wait 30 seconds before asking for a new OTP.", lang);
+    assert.ok(messageText(lang, "Please wait 30 seconds before asking for a new OTP.").includes("30"), `${lang} keeps the number`);
+    assert.notEqual(uiText("Active today", lang), "Active today", lang);
+  }
+  const wrongTa = await wrong({ "Accept-Language": "te" });
+  for (const key of ["message", "err"]) if (typeof en.body[key] === "string") assert.notEqual(wrongTa.body[key], en.body[key], `${key} in Telugu`);
 });
 
 // ---- Reports, blocks, content filter and moderation (App Store guideline 1.2) ----

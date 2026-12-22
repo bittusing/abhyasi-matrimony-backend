@@ -12,8 +12,12 @@ const { AsyncLocalStorage } = require("async_hooks");
 const LANGUAGES = ["en", "hi", "ta", "te", "kn", "ml"];
 const DEFAULT = "en";
 
-// Names by English name, per language; languages without a file show English
-const DICTIONARIES = { hi: require("../services/i18n/lookups.hi") };
+// One table of each kind per language (services/i18n/<kind>.<lang>.js); a text missing from a table stays English
+const TRANSLATED = LANGUAGES.filter((lang) => lang !== DEFAULT);
+const tables = (kind) => Object.fromEntries(TRANSLATED.map((lang) => [lang, require(`../services/i18n/${kind}.${lang}`)]));
+
+// Names by English name, per language
+const DICTIONARIES = tables("lookups");
 const UNTRANSLATED = new Set(["income", "usdIncome", "height", "age", "casts", "callingCodes", "siblings", "haveChildren"]);
 
 const norm = (text) => String(text ?? "").replace(/[’`]/g, "'").replace(/\s*\/\s*/g, "/").replace(/\s+/g, " ").trim().toLowerCase();
@@ -32,7 +36,7 @@ function languageOf(value) {
 }
 
 // API messages members see (`message`, `err`, `error` of an answer), per language
-const MESSAGES = { hi: require("../services/i18n/messages.hi") };
+const MESSAGES = tables("messages");
 
 /** A text in one language from a { texts, patterns } table; the English text when there is none. */
 function fromTable(table, text) {
@@ -96,13 +100,13 @@ function withoutLabels(option) {
 }
 
 // Push notification texts, per language
-const PUSH = { hi: require("../services/i18n/push.hi") };
+const PUSH = tables("push");
 
 /** A push notification text in one language; English when there is no such text. */
 const pushText = (lang, text) => fromTable(PUSH[lang], text);
 
 // Texts the server builds for the app's screens (filter chips and panel), per language
-const UI = { hi: require("../services/i18n/ui.hi") };
+const UI = tables("ui");
 
 /** A screen text in the language of the request being answered; English when there is none. */
 const uiText = (text, lang = currentLanguage()) => fromTable(UI[lang], text);

@@ -17,7 +17,7 @@ const { clearLookups } = require("../../helper_functions/lookups");
 const { defaultNameIn, translatable } = require("../../helper_functions/i18n");
 
 // Languages an admin can name options in, besides English
-const NAME_LANGUAGES = ["hi"];
+const NAME_LANGUAGES = ["hi", "ta", "te", "kn", "ml"];
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 
