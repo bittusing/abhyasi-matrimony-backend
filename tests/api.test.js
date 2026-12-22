@@ -452,6 +452,30 @@ test("labels from older apps are saved as codes", async () => {
   assert.deepEqual([preference.maritalStatus, preference.age.min], [["pend", "div"], 21]);
 });
 
+test("income currency: a member chooses rupees or dollars; without a choice the country decides", async () => {
+  const member = await makeMember();
+  const lookupOf = async () => (await api("GET", "/lookup", { token: member.token })).body.lookupData[0];
+  const usdFirst = require("../scripts/data/lookups").usdIncome[0].label;
+  const inrFirst = require("../scripts/data/lookups").income[0].label;
+  // Both lists come by name for the registration form
+  const both = await lookupOf();
+  assert.deepEqual([both.inrIncome[0].label, both.usdIncome[0].label], [inrFirst, usdFirst]);
+  // In India, choosing dollars
+  assert.equal((await api("PATCH", "/personalDetails", { token: member.token, body: { country: "Ind_101", income: 1, incomeCurrency: "USD" } })).status, 200);
+  assert.equal((await Personal.findOne({ clientID: member.id }).lean()).incomeCurrency, "USD");
+  assert.equal((await lookupOf()).income[0].label, usdFirst);
+  assert.equal((await api("GET", "/personalDetails", { token: member.token })).body.data.incomeCurrency, "USD");
+  // Anything else is not saved; rupees can be chosen back
+  await api("PATCH", "/personalDetails", { token: member.token, body: { incomeCurrency: "EUR" } });
+  assert.equal((await Personal.findOne({ clientID: member.id }).lean()).incomeCurrency, "USD");
+  await api("PATCH", "/personalDetails", { token: member.token, body: { incomeCurrency: "INR" } });
+  assert.equal((await lookupOf()).income[0].label, inrFirst);
+  // A member abroad who never chose: dollars, as before
+  const abroad = await makeMember();
+  await api("PATCH", "/personalDetails", { token: abroad.token, body: { country: "Uni_231", income: 2 } });
+  assert.equal((await api("GET", "/lookup", { token: abroad.token })).body.lookupData[0].income[0].label, usdFirst);
+});
+
 test("partner caste saves and reads under the name the website and app use", async () => {
   const member = await makeMember();
   assert.equal((await api("PATCH", "/preference", { token: member.token, body: { caste: ["c1", "c2"] } })).status, 200);

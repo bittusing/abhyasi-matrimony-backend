@@ -12,6 +12,18 @@ function livesAbroad({ country, countryCode } = {}) {
   return Boolean(countryCode) && countryCode !== "+91";
 }
 
+/**
+ * Whether a member's income code is from the dollar list: the currency they chose with it,
+ * else dollars when they live abroad (members who registered before they could choose).
+ */
+function incomeInUsd({ incomeCurrency, country } = {}) {
+  if (incomeCurrency === "USD" || incomeCurrency === "INR") return incomeCurrency === "USD";
+  return Boolean(country) && country !== INDIA;
+}
+
+/** "INR" or "USD" from what a form sent; anything else is not saved. */
+const incomeCurrencyOf = (value) => (value === "INR" || value === "USD" ? value : undefined);
+
 /** INR for members in India, USD for everyone else. Plans, packs and payments use this. */
 const currencyOf = (member) => (livesAbroad(member) ? "USD" : "INR");
 
@@ -61,7 +73,7 @@ function incomeLabel(code, { inUsdList, viewerAbroad, lookup }) {
   return inUsdList ? inRupees(band) : inDollars(band);
 }
 
-module.exports = { INDIA, INR_PER_USD, livesAbroad, currencyOf, incomeLabel };
+module.exports = { INDIA, INR_PER_USD, livesAbroad, currencyOf, incomeLabel, incomeInUsd, incomeCurrencyOf };
 
 /** The currency of a signed-in member, from their profile country and phone code. */
 async function currencyForMember(userId) {

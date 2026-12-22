@@ -18,7 +18,7 @@ const fail = (message, extra = {}) => Object.assign(new Error(message), extra);
 /** A member's details in the same shape as the match facts, to test them against somebody's partner preference. */
 async function factsOf(userId) {
   const [details, lifestyle] = await Promise.all([
-    personalDetailsSchema.findOne({ clientID: userId }).select("-_id dob height country state city income employed_in residentialStatus maritalStatus occupation religion cast motherTongue education.qualification manglik horoscope haveChildren managedBy").lean(),
+    personalDetailsSchema.findOne({ clientID: userId }).select("-_id dob height country state city income incomeCurrency employed_in residentialStatus maritalStatus occupation religion cast motherTongue education.qualification manglik horoscope haveChildren managedBy").lean(),
     lifestyleSchema.findOne({ clientID: userId }).select("-_id dietaryHabits").lean(),
   ]);
   if (!details) return null;

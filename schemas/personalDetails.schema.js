@@ -30,6 +30,11 @@ const userSchema = new mongoose.Schema({
   income: {
     type: Number,
   },
+  // The list `income` is from: "INR" (rupees) or "USD" (dollars). Unset: dollars when the member lives abroad.
+  incomeCurrency: {
+    type: String,
+    enum: ["INR", "USD"],
+  },
   organisationName:String,
   employed_in:{
     type:String

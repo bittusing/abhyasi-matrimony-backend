@@ -4,6 +4,7 @@ const lookups = require("../../helper_functions/lookups");
 const memberShipListSchema = require("../../schemas/membershipDetails.schema");
 const { toPublicPlan } = require("../../services/membership/membershipService");
 const { getSettings } = require("../../services/settings");
+const { incomeInUsd } = require("../../helper_functions/money");
 
 const handle = (handler) => async (req, res) => {
   try {
@@ -17,16 +18,17 @@ const asMap = (req) => req.query.type === "hashmap";
 // The same for every member, so the browser may keep it for an hour.
 const cacheable = (res) => res.set("Cache-Control", "private, max-age=300"); // admins can edit places: visitors see it within 5 minutes
 
-/** Members outside India choose their income in dollars. */
+/** The income list in the member's currency: the one they chose, else dollars abroad. */
 async function incomeFor(userId, lookup) {
-  const member = await personalDetailsSchema.findOne({ clientID: userId }).select("-_id country").lean();
-  return member?.country && member.country !== "Ind_101" && lookup.usdIncome ? lookup.usdIncome : lookup.income;
+  const member = await personalDetailsSchema.findOne({ clientID: userId }).select("-_id country incomeCurrency").lean();
+  return member && incomeInUsd(member) && lookup.usdIncome ? lookup.usdIncome : lookup.income;
 }
 
 module.exports = {
   getLookup: handle(async (req, res) => {
     const { usdIncome, ...lookup } = await lookups.getLookup();
-    const lookupData = [{ ...lookup, income: await incomeFor(req.userId, { ...lookup, usdIncome }) }];
+    // `income` is in the member's currency; both lists also come by name, for forms that let the member choose
+    const lookupData = [{ ...lookup, income: await incomeFor(req.userId, { ...lookup, usdIncome }), inrIncome: lookup.income || [], usdIncome: usdIncome || [] }];
     return res.send({ code: "CH200", status: "success", message: "Lookup fetched successfully!", lookupData: asMap(req) ? jsonConverter.convertJson(lookupData) : lookupData });
   }),
 

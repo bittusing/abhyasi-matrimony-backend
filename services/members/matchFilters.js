@@ -11,7 +11,7 @@ const { castePreferenceOn } = require("../settings");
  * range:   passes(member, chosen) compares a member with the chosen lowest and highest values.
  */
 const DAY = 24 * 60 * 60 * 1000;
-const INDIA = "Ind_101";
+const { incomeInUsd } = require("../../helper_functions/money");
 const within = (date, days) => Boolean(date) && Date.now() - new Date(date).getTime() < days * DAY;
 const same = (a, b) => Boolean(a) && a === b;
 // Last seen privacy: members who hide it are not found by "Active today", "Online now" or "Activity on site".
@@ -71,7 +71,7 @@ const ageOf = (dob) => {
 
 function incomeFits(member, { income, incomeUsd }) {
   if (!member.income) return false;
-  const inDollars = Boolean(member.country) && member.country !== INDIA;
+  const inDollars = incomeInUsd(member);
   if (inDollars) return incomeUsd ? inRange(member.income, incomeUsd) : inRange(USD_TO_INR[member.income] || 14, income);
   return income ? inRange(member.income, income) : inRange(INR_TO_USD[member.income] || 1, incomeUsd);
 }

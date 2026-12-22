@@ -9,7 +9,7 @@ const { lastSeenFor } = require("./privacyRules");
 const { livesAbroad } = require("./money");
 const _ = require("lodash");
 
-const CARD_DETAILS = "-_id clientID dob cast height city state country income gender occupation education.qualification maritalStatus managedBy";
+const CARD_DETAILS = "-_id clientID dob cast height city state country income incomeCurrency gender occupation education.qualification maritalStatus managedBy";
 const CARD_ACCOUNT = "name heartsId planName profilePic.id profilePic.s3Link profilePic.primary isVerified kycStatus memberShipExpiryDate planBenefits.flags.goldBadge planBenefits.flags.privacyFilters badgeVerification.status lastActiveAt createdAt photoPrivacy spotlightUntil albumPrivacy lastSeenPrivacy";
 
 const setOf = (ids) => new Set((ids || []).map(String));

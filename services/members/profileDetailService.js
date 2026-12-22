@@ -10,7 +10,7 @@ const { getLookupMaps, placeLabels } = require("../../helper_functions/lookups")
 const { describeWishes, commonGround } = require("./lookingFor");
 const { photosFor } = require("../../helper_functions/photoAccess");
 const { displayName } = require("../../helper_functions/profileLabels");
-const { INDIA, livesAbroad, incomeLabel } = require("../../helper_functions/money");
+const { livesAbroad, incomeLabel, incomeInUsd } = require("../../helper_functions/money");
 const { lastSeenFor, phoneOpen, isInvisible } = require("../../helper_functions/privacyRules");
 const { canSeeProfile } = require("./privacy");
 const { withText: promptsWithText } = require("./prompts");
@@ -88,7 +88,7 @@ async function getProfileDetail(viewerId, targetId) {
   const yesNo = (value) => YES_NO[value] || NOT_FILLED;
   // Each member sees incomes in their own currency (dollars abroad, rupees in India); members see their own as they chose it.
   const viewerAbroad = own ? undefined : livesAbroad({ country: me?.country, countryCode: viewer?.countryCode });
-  const inUsdList = Boolean(place.country && place.country !== INDIA && lookup.usdIncome);
+  const inUsdList = Boolean(incomeInUsd(place) && lookup.usdIncome);
   const income = (code, usdList) => incomeLabel(code, { inUsdList: usdList, viewerAbroad, lookup }) || code;
   const contactSharedWithMe = !own && includes(target.contactSharedWith, viewerId);
   const isUnlocked = own || contactSharedWithMe || includes(viewer?.unlockedProfiles, targetId);

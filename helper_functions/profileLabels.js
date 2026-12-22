@@ -1,5 +1,5 @@
 const { getLookupMaps, getStateMap, getCityMap } = require("./lookups");
-const { INDIA, incomeLabel } = require("./money");
+const { incomeLabel, incomeInUsd } = require("./money");
 
 /** The short name, "R Sharma". The profile page shows the full name once the contact is open. Single names stay private (null). */
 function displayName(name) {
@@ -25,7 +25,7 @@ async function addLabels(items, { viewerAbroad } = {}) {
       city: cities.get(item.state)?.get(String(item.city)),
       state: states.get(item.country)?.get(String(item.state)),
       // Members outside India choose their income in dollars; each viewer sees it in their own currency
-      income: incomeLabel(item.income, { inUsdList: Boolean(item.country && item.country !== INDIA && lookup.usdIncome), viewerAbroad, lookup }),
+      income: incomeLabel(item.income, { inUsdList: Boolean(incomeInUsd(item) && lookup.usdIncome), viewerAbroad, lookup }),
       occupation: label("occupation", item.occupation),
       qualification: label("qualification", item.education?.qualification),
       maritalStatus: label("maritalStatus", item.maritalStatus),

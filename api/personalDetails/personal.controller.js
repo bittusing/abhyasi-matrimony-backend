@@ -7,6 +7,7 @@ const { openPhotos } = require("../../helper_functions/photoAccess");
 const { toCodes } = require("../../helper_functions/lookups");
 const { checkDob } = require("../../helper_functions/ageLimits");
 const critical = require("../../services/members/criticalEdits");
+const { incomeInUsd, incomeCurrencyOf } = require("../../helper_functions/money");
 
 const NUMBER_OWNERS = ["self", "parent", "sibling", "relative", "other"];
 const HOROSCOPE_MATCH = ["must", "not_necessary"];
@@ -85,6 +86,7 @@ module.exports = {
         state: body?.state,
         city: body?.city,
         income: body?.income,
+        incomeCurrency: incomeCurrencyOf(body?.incomeCurrency),
         residentialStatus: body?.residentialStatus,
         maritalStatus: body?.maritalStatus,
         occupation: body?.occupation,
@@ -161,6 +163,7 @@ module.exports = {
           "religion": body?.religion,
           "residentialStatus": body?.residentialStatus,
           "income": body?.income,
+          "incomeCurrency": incomeCurrencyOf(body?.incomeCurrency),
           "motherTongue": body?.motherTongue
         }
         let updateData = await personalDetailsSchema.updateOne({ "clientID": id }, await toCodes(personalDetailsbody))
@@ -355,6 +358,7 @@ module.exports = {
           "name":userData?.name,
           "gender":personalDetailsData?.gender,
           "income":personalDetailsData?.income,
+          "incomeCurrency": incomeInUsd(personalDetailsData || {}) ? "USD" : "INR",
           "motherTongue":personalDetailsData?.motherTongue
         },
         "critical": {

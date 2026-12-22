@@ -12,7 +12,7 @@ const { preferenceFilters } = require("./matchFilters");
  * It is shared by everybody who looks at matches and loaded again after a minute. Cards are always read fresh.
  */
 const TTL = Number(process.env.MATCH_CACHE_SECONDS ?? 60) * 1000;
-const DETAILS = "-_id clientID managedBy dob height country state city income employed_in residentialStatus maritalStatus occupation religion cast motherTongue education.qualification manglik horoscope haveChildren aboutMyCareer";
+const DETAILS = "-_id clientID managedBy dob height country state city income incomeCurrency employed_in residentialStatus maritalStatus occupation religion cast motherTongue education.qualification manglik horoscope haveChildren aboutMyCareer";
 const countOf = (field) => ({ $size: { $ifNull: [`$${field}`, []] } });
 const ACCOUNT = { name: 1, heartsId: 1, createdAt: 1, lastActiveAt: 1, kycStatus: 1, memberShipExpiryDate: 1, photoPrivacy: 1, spotlightUntil: 1, description: 1, profileVisibility: 1, hiddenUntil: 1, lastSeenPrivacy: 1, "planBenefits.flags.privacyFilters": 1, photos: countOf("profilePic"), visitors: countOf("visitors") };
 
