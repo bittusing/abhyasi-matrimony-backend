@@ -5,6 +5,8 @@ const familySchema = new mongoose.Schema({
   familyValues:{type:String},
   familyType:{type:String},
   familyIncome:{type:Number},
+  // The list `familyIncome` is from: "INR" or "USD". Unset: rupees, as before the member could choose.
+  familyIncomeCurrency:{type:String, enum:["INR","USD"]},
   fatherOccupation:{type:String},
   motherOccupation:{type:String},
   brothers:{type:String},

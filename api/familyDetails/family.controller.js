@@ -1,5 +1,6 @@
 let familyDetailsSchema = require("../../schemas/familyDetails.schema");
 let validationFunc = require("../../helper_functions/validateBody");
+const { incomeCurrencyOf } = require("../../helper_functions/money");
 
 module.exports = {
   updateFamilyDetails: async (req, res) => {
@@ -12,6 +13,7 @@ module.exports = {
           familyValues:body.familyValues,
           familyType:body.familyType,
           familyIncome:body.familyIncome,
+          familyIncomeCurrency: incomeCurrencyOf(body.familyIncomeCurrency),
           fatherOccupation:body.fatherOccupation,
           motherOccupation:body.motherOccupation,
           brothers:body.brothers,

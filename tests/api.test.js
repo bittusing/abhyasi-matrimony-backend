@@ -476,6 +476,15 @@ test("income currency: a member chooses rupees or dollars; without a choice the 
   assert.equal((await api("GET", "/lookup", { token: abroad.token })).body.lookupData[0].income[0].label, usdFirst);
 });
 
+test("family income currency: dollars when chosen, rupees otherwise", async () => {
+  const member = await makeMember();
+  assert.equal((await api("PATCH", "/family", { token: member.token, body: { familyIncome: 2, familyIncomeCurrency: "USD", livingWithParents: "Y" } })).status, 200);
+  assert.equal((await schema("familyDetails").findOne({ clientID: member.id }).lean()).familyIncomeCurrency, "USD");
+  assert.equal((await api("GET", "/family", { token: member.token })).body.data.familyIncomeCurrency, "USD");
+  await api("PATCH", "/family", { token: member.token, body: { familyIncome: 2, familyIncomeCurrency: "XYZ", livingWithParents: "Y" } });
+  assert.equal((await schema("familyDetails").findOne({ clientID: member.id }).lean()).familyIncomeCurrency, "USD");
+});
+
 test("partner caste saves and reads under the name the website and app use", async () => {
   const member = await makeMember();
   assert.equal((await api("PATCH", "/preference", { token: member.token, body: { caste: ["c1", "c2"] } })).status, 200);

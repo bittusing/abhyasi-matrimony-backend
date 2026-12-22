@@ -175,7 +175,7 @@ async function getProfileDetail(viewerId, targetId) {
       familyStatus: show("familyStatus", family?.familyStatus),
       familyValues: show("familyValues", family?.familyValues),
       familyType: show("familyType", family?.familyType),
-      familyIncome: income(family?.familyIncome, false),
+      familyIncome: income(family?.familyIncome, family?.familyIncomeCurrency === "USD" && Boolean(lookup.usdIncome)),
       fatherOccupation: show("fathersOccupation", family?.fatherOccupation),
       motherOccupation: show("mothersOccupation", family?.motherOccupation),
       brothers: family?.brothers,

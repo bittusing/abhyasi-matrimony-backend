@@ -236,6 +236,7 @@ module.exports = {
           "familyValues": familyData?.familyValues,
           "familyType": familyData?.familyType,
           "familyIncome": familyData?.familyIncome,
+          "familyIncomeCurrency": familyData?.familyIncomeCurrency === "USD" ? "USD" : "INR",
           "fatherOccupation": familyData?.fatherOccupation,
           "motherOccupation": familyData?.motherOccupation,
           "brothers": familyData?.brothers,
